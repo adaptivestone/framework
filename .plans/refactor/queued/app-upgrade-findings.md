@@ -102,6 +102,17 @@ needs a decision. Versions are targets, not promises.
 - **Unhandled rejections (FW7).** Only logged; an opt-in crash policy.
   `--unhandled-rejections=strict` already exists, so this may be docs only.
 
+## Validation
+
+- **A list in a trimmed yup string (FW26 follow-up).** 5.7.0 answers it with a
+  400 that names only that field; the other fields' errors show once it is
+  fixed. A second check without the rejected values was built for 5.7.1 and
+  dropped: too much code for a minor report. Not planned.
+- **Yup's future.** Keep the yup driver, or deprecate yup in 5.8 and remove it
+  in v6. Never drop the yup driver alone: yup's Standard Schema `validate`
+  does not strip unknown fields, so yup schemas would pass them on to
+  handlers.
+
 ## Types, tests, tooling
 
 - **Config types from runtime values (FW9, second half).** Generated config
