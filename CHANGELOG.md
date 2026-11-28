@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [5.7.1] - 2026-11-29
+
 ### Changed
 
 - **Dependencies updated within their ranges** (lockfile), including Mongoose 9.13.1, Sentry 11.20.0, rate-limiter-flexible 11.6.1, `@redis/client` 6.4.0, i18next 27.2.10 and Biome 2.6.9. The `oxc-parser` dev dependency moves to 0.160; the optional peer range (`>=0.156.0 <1`) already allows it, and the generated types are unchanged.
