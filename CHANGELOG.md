@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Dependencies updated within their ranges** (lockfile), including Mongoose 9.13.1, Sentry 11.20.0, rate-limiter-flexible 11.6.1, `@redis/client` 6.4.0, i18next 27.2.10 and Biome 2.6.9. The `oxc-parser` dev dependency moves to 0.160; the optional peer range (`>=0.156.0 <1`) already allows it, and the generated types are unchanged.
+
+### Fixed
+
+- **Starting the server no longer computes a password hash.** 5.7.0 computed the hash that makes an unknown-account login as slow as a wrong password whenever the HTTP server started: one scrypt per start, test servers included, also in apps that never use the built-in login. Now the first unknown-account login computes it instead of checking against it, at the same cost of one scrypt, so nothing runs at start and there is nothing to configure.
+- **The `File` type from `types.js` no longer turns into `any` in apps.** Since 5.7.0 it was built from the upload parser's types, which the framework has only as a development dependency, so an app without `@types/formidable` got `any` with no error under `skipLibCheck: true` (with `skipLibCheck: false`, a missing-declaration error inside the framework). `File` is now the framework's own type, with `filepath`, `originalFilename`, `mimetype` and `size` (`originalFilename` is `undefined` for an octet-stream upload without `X-File-Name`); apps that added `@types/formidable` only for it can remove it. The parser's other members (`newFilename`, `hash`, `toJSON()`, …) are no longer on the type, and `new File(…)` no longer compiles; `instanceof File` works as before.
+
 ## [5.7.0] - 2026-11-22
 
 ### Added
