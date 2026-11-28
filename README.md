@@ -71,6 +71,14 @@ To add the framework to an existing project instead:
 npm install @adaptivestone/framework
 ```
 
+## Upgrade notes (5.7.1)
+
+See the [5.7.1 release notes](CHANGELOG.md). `File` from `types.js` is now the
+framework's own type: `filepath`, `originalFilename` (which can be
+`undefined`), `mimetype` and `size`. Code that read other members of the
+parser's file object, or called `new File(…)`, no longer compiles. Apps that
+added `@types/formidable` only for `File` can remove it.
+
 ## Upgrade notes (5.7.0)
 
 See the [5.7.0 release notes](CHANGELOG.md). Handlers that write to `res` keep
