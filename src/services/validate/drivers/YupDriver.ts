@@ -36,20 +36,7 @@ export const yupDriver: ValidatorDriver = {
   },
 
   async validate(body: unknown, data: unknown): Promise<unknown> {
-    try {
-      return await (body as YupSchemaLike).validate(data, {
-        stripUnknown: true,
-        abortEarly: false,
-      });
-    } catch (e: unknown) {
-      if (isYupValidationError(e)) {
-        throw fromYupError(e);
-      }
-      if (e instanceof TypeError) {
-        throw (await shapeTypeErrors(body as YupSchemaLike, data)) ?? e;
-      }
-      throw e;
-    }
+    return validateYup(body as YupSchemaLike, data, true);
   },
 
   toJsonSchema(body: unknown): JsonSchema | null {
@@ -73,6 +60,104 @@ type YupSchemaLike = {
     opts: { stripUnknown?: boolean; abortEarly: boolean; strict?: boolean },
   ) => Promise<unknown>;
 };
+
+async function validateYup(
+  schema: YupSchemaLike,
+  data: unknown,
+  mayStripInherited: boolean,
+): Promise<unknown> {
+  try {
+    return await schema.validate(data, {
+      stripUnknown: true,
+      abortEarly: false,
+    });
+  } catch (e: unknown) {
+    if (isYupValidationError(e)) {
+      throw fromYupError(e);
+    }
+    if (e instanceof TypeError) {
+      if (mayStripInherited) {
+        const stripped = stripInheritedKeys(schema, data, undefined);
+        if (stripped !== data) {
+          return validateYup(schema, stripped, false);
+        }
+      }
+      throw (await shapeTypeErrors(schema, data)) ?? e;
+    }
+    throw e;
+  }
+}
+
+/**
+ * Yup looks an object's keys up in the schema's fields with a plain property
+ * read, so an unknown key named like an `Object.prototype` member
+ * (`constructor`, `toString`, `__proto__`, …) finds the inherited member and
+ * throws a `TypeError`. Drop such keys where the schema is an object schema
+ * that does not declare them, as `stripUnknown` would. Returns `value` itself
+ * when nothing was dropped.
+ */
+function stripInheritedKeys(
+  schema: unknown,
+  value: unknown,
+  parent: unknown,
+): unknown {
+  const resolved = resolveSchema(schema, value, parent);
+  if (Array.isArray(value)) {
+    const inner = (resolved as { innerType?: unknown } | undefined)?.innerType;
+    if (inner === undefined) {
+      return value;
+    }
+    let changed = false;
+    const items = value.map((item) => {
+      const next = stripInheritedKeys(inner, item, value);
+      changed ||= next !== item;
+      return next;
+    });
+    return changed ? items : value;
+  }
+  const fields = (resolved as { fields?: Record<string, unknown> } | undefined)
+    ?.fields;
+  if (
+    fields === undefined ||
+    typeof fields !== 'object' ||
+    !isArrayOrPlainObject(value)
+  ) {
+    return value;
+  }
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (Object.hasOwn(fields, key)) {
+      const next = stripInheritedKeys(fields[key], item, value);
+      changed ||= next !== item;
+      out[key] = next;
+    } else if (key in Object.prototype) {
+      changed = true;
+    } else {
+      out[key] = item;
+    }
+  }
+  return changed ? out : value;
+}
+
+/**
+ * The concrete schema for `value` (lazy and conditional schemas resolve), or
+ * `undefined` when it cannot be resolved; nothing is dropped below it then.
+ */
+function resolveSchema(
+  schema: unknown,
+  value: unknown,
+  parent: unknown,
+): unknown {
+  try {
+    return (schema as { resolve: (o: object) => unknown }).resolve({
+      value,
+      parent,
+    });
+  } catch {
+    return undefined;
+  }
+}
 
 interface YupValidationErrorShape {
   name: string;

@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- **Yup: an unknown key named like an `Object.prototype` member no longer answers 500.** A request whose body or query had an extra key such as `constructor`, `toString`, `valueOf`, `hasOwnProperty` or `__proto__` failed on every route with a yup `request` or `query` schema: yup (1.7.1) looks keys up in the schema's fields with a plain property read and threw a `TypeError`. Such keys are now stripped like any other unknown key, in nested objects, arrays and `lazy` schemas too; a field the schema declares under such a name is kept.
 - **A CLI startup failure is reported once.** A failed Mongo connection was logged by the connection, again by the model setup, and a third time by the entry point. Now `Cli.run()` logs a startup failure (config, command loading, models, the connection) once, through the logger or, before the logger exists, the console. It then emits `'shutdown'` and resolves `false`, so the entry point exits 1 without printing it again. `initAllModels({ waitForConnection: true })` no longer logs a failed connection: it rejects, and the caller reports it. The HTTP server's connection failure is still logged once.
 
 ## [5.7.1] - 2026-11-29

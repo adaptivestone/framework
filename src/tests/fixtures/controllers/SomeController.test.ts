@@ -131,6 +131,27 @@ describe('middlewares correct works', () => {
     assert.strictEqual(responseBody.data.name, '123');
   });
 
+  it('strips query and body keys named like Object.prototype members', async () => {
+    const query = await fetch(
+      getTestServerURL(
+        '/test/somecontroller/grabSomeDataFromQuery?name=123&constructor=1&toString=1',
+      ),
+    );
+    assert.strictEqual(query.status, 200);
+    assert.strictEqual((await query.json()).data.name, '123');
+
+    const body = await fetch(
+      getTestServerURL('/test/somecontroller/postInfo'),
+      {
+        method: 'POST',
+        headers: { 'Content-type': 'application/json' },
+        body: '{"name":"post","constructor":1,"__proto__":{"admin":true}}',
+      },
+    );
+    assert.strictEqual(body.status, 200);
+    assert.strictEqual((await body.json()).data.newPost.name, 'post');
+  });
+
   it('request required query parameter must be provided', async () => {
     const response = await fetch(
       getTestServerURL(
