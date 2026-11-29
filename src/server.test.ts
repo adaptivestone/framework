@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { describe, it, mock } from 'node:test';
+import { afterEach, describe, it, mock } from 'node:test';
 import folderConfig from './folderConfig.ts';
 import {
   appInstance,
   resetAppInstance,
   setAppInstance,
 } from './helpers/appInstance.ts';
+import AbstractCommand from './modules/AbstractCommand.ts';
 import BaseCli from './modules/BaseCli.ts';
 import Server from './server.ts';
 import {
@@ -16,6 +17,7 @@ import {
   assertNthCalledWith,
   assertThrowsLike,
 } from './tests/assertions.ts';
+import { stubMongooseConnect } from './tests/fixtures/mongooseConnectStub.ts';
 import { mockImplementation, mockResolvedValue } from './tests/mocks.ts';
 import { serverInstance } from './tests/testHelpers.ts';
 
@@ -193,5 +195,245 @@ describe('Filesystem paths from import.meta.url are decoded, not percent-encoded
   it('app.frameworkFolder exists on disk and is not percent-encoded', () => {
     assert.ok(!appInstance.frameworkFolder.includes('%'));
     assert.strictEqual(existsSync(appInstance.frameworkFolder), true);
+  });
+});
+
+/**
+ * A second `Server` on the framework config, for the Mongo connect: its models
+ * are dropped (the test server owns them), its logger is silenced and its
+ * `error` calls are recorded.
+ */
+const freshServer = async (mongo: Record<string, unknown>) => {
+  const original = appInstance;
+  resetAppInstance();
+  const server = new Server(folderConfig);
+  resetAppInstance();
+  setAppInstance(original);
+  const quiet = (['log', 'time', 'timeEnd'] as const).map((method) =>
+    mockImplementation(mock.method(console, method), () => {}),
+  );
+  try {
+    await server.init({ isSkipModelInit: true });
+  } finally {
+    for (const q of quiet) {
+      q.mock.restore();
+    }
+  }
+  server.cache.modelConstructors.clear();
+  server.app.updateConfig('mongo', {
+    connectionString: 'mongodb://127.0.0.1:1/fresh-server',
+    ...mongo,
+  });
+  const { logger } = server.app;
+  for (const level of ['warn', 'info', 'verbose', 'debug'] as const) {
+    mockImplementation(mock.method(logger, level), () => logger);
+  }
+  const errors = mockImplementation(mock.method(logger, 'error'), () => logger);
+  return { server, errors };
+};
+
+/** Wait (at most ~1s) until `done()` holds. */
+const settle = async (done: () => boolean) => {
+  for (let i = 0; i < 100 && !done(); i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+describe('Server — Mongo connect options', () => {
+  const originalAppName = process.env.MONGO_APP_NAME;
+  let stub: ReturnType<typeof stubMongooseConnect> | undefined;
+
+  afterEach(() => {
+    stub?.restore();
+    stub = undefined;
+    if (originalAppName === undefined) {
+      delete process.env.MONGO_APP_NAME;
+    } else {
+      process.env.MONGO_APP_NAME = originalAppName;
+    }
+    mock.restoreAll();
+  });
+
+  /** Connect a fresh server the way the HTTP server does and return the options. */
+  const connectOptions = async (mongo: Record<string, unknown>) => {
+    const { server } = await freshServer(mongo);
+    stub = stubMongooseConnect();
+    await server.initAllModels();
+    await settle(() => stub?.calls.length === 1);
+    assert.strictEqual(stub.calls.length, 1);
+    assert.strictEqual(stub.calls[0].uri, 'mongodb://127.0.0.1:1/fresh-server');
+    return stub.calls[0].options;
+  };
+
+  it('passes options to mongoose.connect and leaves cliOptions to the CLI', async () => {
+    delete process.env.MONGO_APP_NAME;
+    const options = await connectOptions({
+      options: { socketTimeoutMS: 30_000, maxPoolSize: 5 },
+      cliOptions: { socketTimeoutMS: 0 },
+    });
+    assert.deepStrictEqual(options, {
+      socketTimeoutMS: 30_000,
+      maxPoolSize: 5,
+    });
+  });
+
+  it('connects with no options when the config has none', async () => {
+    delete process.env.MONGO_APP_NAME;
+    assert.deepStrictEqual(await connectOptions({ options: undefined }), {});
+  });
+
+  it('passes falsy values unchanged and drops keys set to undefined', async () => {
+    delete process.env.MONGO_APP_NAME;
+    const options = await connectOptions({
+      options: {
+        socketTimeoutMS: 0,
+        retryWrites: false,
+        maxPoolSize: undefined,
+      },
+    });
+    assert.deepStrictEqual(options, { socketTimeoutMS: 0, retryWrites: false });
+    assert.ok(!('maxPoolSize' in options));
+  });
+
+  it('prefers an appName from options over MONGO_APP_NAME', async () => {
+    process.env.MONGO_APP_NAME = 'from-env';
+    assert.deepStrictEqual(
+      await connectOptions({ options: { appName: 'from-options' } }),
+      { appName: 'from-options' },
+    );
+  });
+
+  it('uses MONGO_APP_NAME when options have no appName, if it is short enough', async () => {
+    process.env.MONGO_APP_NAME = 'from-env';
+    assert.deepStrictEqual(await connectOptions({ options: {} }), {
+      appName: 'from-env',
+    });
+    stub?.restore();
+
+    process.env.MONGO_APP_NAME = 'x'.repeat(64);
+    assert.deepStrictEqual(await connectOptions({ options: {} }), {});
+  });
+
+  it('leaves appName to the connection string when options set it to undefined', async () => {
+    process.env.MONGO_APP_NAME = 'from-env';
+    const options = await connectOptions({ options: { appName: undefined } });
+    assert.deepStrictEqual(options, {});
+    assert.ok(!('appName' in options));
+  });
+});
+
+/**
+ * An app may call `server.init()` itself, configure logging, then run the CLI:
+ * the second `init()` returns early, and loggers are built on first use.
+ */
+describe('Server.init and the logger — set up before the CLI runs', () => {
+  afterEach(() => {
+    mock.restoreAll();
+  });
+
+  const newServer = () => {
+    const original = appInstance;
+    resetAppInstance();
+    const server = new Server(folderConfig);
+    resetAppInstance();
+    setAppInstance(original);
+    return server;
+  };
+
+  const labels = (m: { mock: { calls: { arguments: unknown[] }[] } }) =>
+    m.mock.calls.map((call) => String(call.arguments[0]));
+
+  it('initializes once when init() is called twice', async () => {
+    const server = newServer();
+    const log = mockImplementation(mock.method(console, 'log'), () => {});
+    mockImplementation(mock.method(console, 'time'), () => {});
+    mockImplementation(mock.method(console, 'timeEnd'), () => {});
+    const options = { isSkipModelInit: true, isSkipModelLoading: true };
+
+    await assert.strictEqual(await server.init(options), true);
+    server.app.updateConfig('mongo', { connectionString: 'set-after-init' });
+    await assert.strictEqual(await server.init(options), true);
+
+    assert.strictEqual(
+      labels(log).filter((l) => l === 'Server init...').length,
+      1,
+    );
+    // Not reloaded by the second call.
+    assert.strictEqual(
+      server.app.getConfig('mongo').connectionString,
+      'set-after-init',
+    );
+  });
+
+  it('builds the app logger on first use, not in init(), and caches it', async () => {
+    const server = newServer();
+    mockImplementation(mock.method(console, 'log'), () => {});
+    mockImplementation(mock.method(console, 'timeEnd'), () => {});
+    const time = mockImplementation(mock.method(console, 'time'), () => {});
+    const created = () =>
+      labels(time).filter((l) => l.startsWith('Creating real logger')).length;
+
+    await server.init({ isSkipModelInit: true, isSkipModelLoading: true });
+    assert.strictEqual(created(), 0);
+
+    const logger = server.app.logger;
+    assert.strictEqual(server.app.logger, logger);
+    assert.strictEqual(server.getLogger(), logger);
+    assert.strictEqual(created(), 1);
+  });
+
+  it('creates a command logger as a child on first use', async () => {
+    const server = newServer();
+    for (const method of ['log', 'time', 'timeEnd'] as const) {
+      mockImplementation(mock.method(console, method), () => {});
+    }
+    await server.init({ isSkipModelInit: true, isSkipModelLoading: true });
+    const child = mock.method(server.app.logger, 'child');
+
+    const command = new AbstractCommand(server.app, {}, {});
+    assertCalledTimes(child, 0);
+
+    const commandLogger = command.logger;
+    assert.strictEqual(command.logger, commandLogger);
+    assertCalledTimes(child, 1);
+    assertCalledWith(child, { label: 'commandAbstractCommand' });
+  });
+});
+
+describe('Server — one report for a failed Mongo connection', () => {
+  let stub: ReturnType<typeof stubMongooseConnect> | undefined;
+
+  afterEach(() => {
+    stub?.restore();
+    stub = undefined;
+    mock.restoreAll();
+  });
+
+  it('logs the failure once when nobody waits for the connection (HTTP)', async () => {
+    const { server, errors } = await freshServer({});
+    stub = stubMongooseConnect({ reject: new Error('stub: connect refused') });
+
+    await server.initAllModels();
+    await settle(() => errors.mock.callCount() > 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assertCalledTimes(errors, 1);
+    assert.match(
+      String(errors.mock.calls[0].arguments[0]),
+      /Can't install mongodb connection/,
+    );
+  });
+
+  it('rejects without logging when the caller waits for the connection (CLI)', async () => {
+    const { server, errors } = await freshServer({});
+    const failure = new Error('stub: connect refused');
+    stub = stubMongooseConnect({ reject: failure });
+
+    await assert.rejects(
+      server.initAllModels({ waitForConnection: true }),
+      failure,
+    );
+
+    assertCalledTimes(errors, 0);
   });
 });

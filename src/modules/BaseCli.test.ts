@@ -7,6 +7,9 @@ import {
   assertCalledWith,
   pattern,
 } from '../tests/assertions.ts';
+import SignalProbeCommand, {
+  probe,
+} from '../tests/fixtures/commands/SignalProbeCommand.ts';
 import { mockImplementation, mockResolvedValue } from '../tests/mocks.ts';
 import { serverInstance } from '../tests/testHelpers.ts';
 import BaseCli from './BaseCli.ts';
@@ -66,6 +69,76 @@ describe('BaseCli.run — a thrown command resolves false', () => {
 
   it('resolves true when run() succeeds', async () => {
     await assert.strictEqual(await run('okcmd'), true);
+  });
+});
+
+/**
+ * The standalone CLI stops a command on SIGTERM / SIGINT: it hands the command
+ * its abort signal and needs to know when the command (not startup) is running.
+ */
+describe('BaseCli.run — stop signal and running command', () => {
+  const originalArgv = process.argv;
+  afterEach(() => {
+    process.argv = originalArgv;
+    probe.signal = undefined;
+    probe.onRun = undefined;
+  });
+
+  const runningCommand = (cli: BaseCli) =>
+    (cli as unknown as { runningCommand: unknown }).runningCommand;
+
+  const makeCli = () => {
+    const cli = new BaseCli(serverInstance);
+    cli.commands = {
+      probecmd: commandPath('SignalProbeCommand'),
+      throwcmd: commandPath('ThrowingCommand'),
+    };
+    return cli;
+  };
+
+  it('hands the given signal to the command and marks it running only during run()', async () => {
+    const cli = makeCli();
+    const controller = new AbortController();
+    let duringRun: unknown;
+    probe.onRun = () => {
+      duringRun = runningCommand(cli);
+    };
+    process.argv = ['node', 'cli.ts', 'probecmd'];
+
+    assert.strictEqual(runningCommand(cli), null);
+    await assert.strictEqual(
+      await cli.run('probecmd', controller.signal),
+      true,
+    );
+
+    assert.strictEqual(probe.signal, controller.signal);
+    assert.strictEqual(duringRun, SignalProbeCommand);
+    assert.strictEqual(runningCommand(cli), null);
+  });
+
+  it('keeps the command its own never-aborted signal when none is given', async () => {
+    const cli = makeCli();
+    process.argv = ['node', 'cli.ts', 'probecmd'];
+
+    await assert.strictEqual(await cli.run('probecmd'), true);
+
+    assert.ok(probe.signal instanceof AbortSignal);
+    assert.strictEqual(probe.signal.aborted, false);
+  });
+
+  it('clears the running command when run() rejects', async () => {
+    const cli = makeCli();
+    process.argv = ['node', 'cli.ts', 'throwcmd'];
+    const error = mockImplementation(
+      mock.method(cli.logger, 'error'),
+      () => cli.logger,
+    );
+    try {
+      await assert.strictEqual(await cli.run('throwcmd'), false);
+    } finally {
+      error.mock.restore();
+    }
+    assert.strictEqual(runningCommand(cli), null);
   });
 });
 
