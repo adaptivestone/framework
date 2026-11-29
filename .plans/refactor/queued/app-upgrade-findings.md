@@ -112,6 +112,13 @@ needs a decision. Versions are targets, not promises.
   in v6. Never drop the yup driver alone: yup's Standard Schema `validate`
   does not strip unknown fields, so yup schemas would pass them on to
   handlers.
+- **Yup → JSON Schema drops bounds (app report, 2026-11-29).** The OpenAPI
+  export maps only types: `array().min(1).max(100)` loses
+  `minItems`/`maxItems`, `string().min()/max()` lose `minLength`/`maxLength`,
+  `number().min()/max()` lose `minimum`/`maximum`, and `email()`/`url()`/
+  `uuid()`/`matches()` lose `format`/`pattern`. Yup's `describe()` lists them
+  as tests with params, so `mapYupType` can map them. Low priority; fits with
+  the 5.8 OpenAPI work.
 
 ## Types, tests, tooling
 
