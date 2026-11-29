@@ -46,11 +46,21 @@ On the merged branch (`9f2e1cb`): Biome, both TypeScript configurations,
 Node `npm test` with Redis 1219/1219, Bun `npm run test:bun` 1189/1189,
 `npm run smoke`, `npm run smoke:bun`; CI green on PR #88 and on main.
 
-## Publish
+## Publication
 
-1. Merge the release PR.
-2. The owner publishes `npm publish` from main.
-3. Tag `5.7.1` on the merge commit and a GitHub release with the changelog
-   section.
-4. Merge the docs PR (adaptivestone/framework-documentation#45) and move the
-   example project to 5.7.1.
+The user merged the release PR #89 on 2026-11-29 and published 5.7.1 to npm
+the same day (`latest`). npm records `gitHead` `dae339b`, the #89 merge commit;
+its tree equals the release commit `b0de0da`. The published tarball's shasum
+`a15a72e40eae8160c408bd270340e9886bc3685b` matches a local `npm pack` of that
+commit after `npm run gen` and `npm run build`. The tarball's dependencies
+include no `@types/*` package, and no published declaration imports formidable.
+The `5.7.1` tag points at `dae339b`; the GitHub release was cut the same day
+(Latest).
+
+Docs adaptivestone/framework-documentation#45 merged the same day.
+
+The example project moves to framework ^5.7.1 in
+adaptivestone/framework-example-project#75, with its other dependencies
+updated in range. No code changes; its agent docs list the typed `File`
+fields. Verified in Docker against the published package: gen, check,
+check:types, test:ci 9/9, Bun 9/9, routes, openapi and live requests.

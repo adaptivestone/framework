@@ -40,7 +40,7 @@ v5.2.x · 5.3.0–5.3.3 · 5.4.0 ─→ shipped
                       + ValidationError declaration under skipLibCheck: false
 5.7.0 (shipped) ────→ typed HttpResponse returns + response writer + transformResponse
                       + error codes on framework error bodies (P1q phases 0–2)
-5.7.1 (prepared) ───→ no password hash at start + framework-owned File type
+5.7.1 (shipped) ────→ no password hash at start + framework-owned File type
                       + dependencies in range, oxc-parser ^0.160.0, Biome 2.6.9
 
 Blocking: docs-sweep re-sweep ✅ done → llm-skills generator now unblocked
@@ -69,7 +69,7 @@ flowchart LR
     Patch551 --> Minor560["✅ 5.6.0 shipped: validators at boot + routing fix"]
     Minor560 --> Patch561["✅ 5.6.1 shipped: review fixes + peer ranges"]
     Patch561 --> Responses["✅ 5.7.0 shipped: typed responses + error codes"]
-    Responses --> Patch571["✅ 5.7.1 prepared: no hash at start + own File type"]
+    Responses --> Patch571["✅ 5.7.1 shipped: no hash at start + own File type"]
     Patch571 --> OpenAPI["⏸ 5.8 OpenAPI response contracts"]
 
     BunRelease["Bun stable release with fix"] --> BunSupport["✅ Bun support — shipped 5.4.0"]
@@ -152,7 +152,7 @@ repository; Markdown remains the reviewed source of truth.
 
 | File                                                                         | Ref          | Summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [release-5.7.1](done/release-5.7.1.md)                                       | Release      | Prepared 2026-11-29: version 5.7.1 (no password hash at server start, `File` as the framework's own type, dependencies in range, `oxc-parser` ^0.160.0, Biome 2.6.9). Dropped by user decision: a timing-hash setting, `@types/*` in dependencies, a second yup check. Reviewed by Astra and Sol; all gates pass.                                                                                                                                                                                                                                                                                                                                                                          |
+| [release-5.7.1](done/release-5.7.1.md)                                       | Release      | Published to npm and GitHub 2026-11-29: version 5.7.1 (no password hash at server start, `File` as the framework's own type, dependencies in range, `oxc-parser` ^0.160.0, Biome 2.6.9). Dropped by user decision: a timing-hash setting, `@types/*` in dependencies, a second yup check. Reviewed by Astra and Sol; all gates pass.                                                                                                                                                                                                                                                                                                                                                       |
 | [release-5.7.0](done/release-5.7.0.md)                                       | Release      | Published to npm and GitHub 2026-11-22: version 5.7.0 (P1q phases 0–2: typed `HttpResponse` returns, one response writer with `transformResponse`, error codes on framework error bodies); seven review rounds; fixes from two app-upgrade reports (cluster worker teardown, octet-stream size limit and write error, multipart file order); `HttpError` subclasses for 422–503 and `passwordPolicyIssues`; dependencies updated in range, `oxc-parser` ^0.159.0; all gates, Bun suite and Bun packed consumer pass.                                                                                                                                                                       |
 | [release-5.6.1](done/release-5.6.1.md)                                       | Release      | Published to npm 2026-11-15: version 5.6.1 (5.6 review fixes, consumer report: test-database teardown + peer ranges, `requestParser.mediaTypes`); dependencies updated in range, `oxc-parser` `>=0.156.0 <1`, `i18next` `^26.0.1 \|\| ^27.0.0` with the i18next 27 `TranslationFunction` split, Biome 2.6.7 Markdown reformat; `ValidationError` checks under `skipLibCheck: false` (ported from the 5.7 branch).                                                                                                                                                                                                                                                                          |
 | [request-media-types](done/request-media-types.md)                           | 5.6.1        | `http.requestParser.mediaTypes`: config map of media type → `'json' \| 'urlencoded'`; default config maps `application/csp-report`. Config only (an app's own `config/http.ts` must add it); multipart/binary aliases wait for the parser registry.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -288,9 +288,9 @@ long-TTL memory cache, streamed 413, pagination overflow, CORS `Vary`,
 requires oxc-parser ^0.152.0. Email case-folding stays queued
 ([email-normalization](queued/email-normalization.md)).
 
-## 5.7.1 — prepared 2026-11-29
+## 5.7.1 — released 2026-11-29 (npm + GitHub release)
 
-User-requested patch release. See [release preparation](done/release-5.7.1.md) and `CHANGELOG.md`: the HTTP server no longer computes a password hash at start (the first unknown-account login does, at the same cost), `File` is the framework's own type so apps need no parser types, and dependencies are updated in range.
+User-requested patch release. See [release preparation](done/release-5.7.1.md) and `CHANGELOG.md`: the HTTP server no longer computes a password hash at start (the first unknown-account login does, at the same cost), `File` is the framework's own type so apps need no parser types, and dependencies are updated in range. [GitHub release](https://github.com/adaptivestone/framework/releases/tag/5.7.1).
 
 ## 5.7.0 — released 2026-11-22 (npm + GitHub release)
 
