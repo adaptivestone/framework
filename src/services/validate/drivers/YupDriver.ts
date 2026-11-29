@@ -140,18 +140,20 @@ function stripInheritedKeys(
   return changed ? out : value;
 }
 
-/** The concrete schema for `value` (lazy and conditional schemas resolve). */
+/**
+ * The concrete schema for `value` (lazy and conditional schemas resolve), or
+ * `undefined` when it cannot be resolved; nothing is dropped below it then.
+ */
 function resolveSchema(
   schema: unknown,
   value: unknown,
   parent: unknown,
 ): unknown {
-  const resolve = (schema as { resolve?: unknown } | undefined)?.resolve;
-  if (typeof resolve !== 'function') {
-    return schema;
-  }
   try {
-    return resolve.call(schema, { value, parent });
+    return (schema as { resolve: (o: object) => unknown }).resolve({
+      value,
+      parent,
+    });
   } catch {
     return undefined;
   }

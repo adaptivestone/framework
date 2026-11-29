@@ -187,7 +187,7 @@ describe('yupDriver.validate', () => {
       '__proto__',
     ]) {
       // JSON.parse, as a request body arrives: `__proto__` is an own key.
-      const data = JSON.parse(`{"a":"x","${key}":1}`);
+      const data = JSON.parse(`{"a":"x","extra":1,"${key}":1}`);
       assert.deepStrictEqual(
         await yupDriver.validate(schema, data),
         { a: 'x' },
@@ -219,6 +219,34 @@ describe('yupDriver.validate', () => {
       later: { d: '3' },
       any: { constructor: 1 },
     });
+  });
+
+  it('leaves an array without an item schema as it is', async () => {
+    const schema = object({ list: array() });
+
+    assert.deepStrictEqual(
+      await yupDriver.validate(
+        schema,
+        JSON.parse('{"list":[{"constructor":1}],"constructor":1}'),
+      ),
+      { list: [{ constructor: 1 }] },
+    );
+  });
+
+  it('rethrows the original TypeError when a lazy schema cannot resolve', async () => {
+    const schema = object({
+      a: lazy((value) => {
+        if (typeof value !== 'string') {
+          throw new TypeError('not a string');
+        }
+        return string();
+      }),
+    });
+
+    const err = await rejection(schema, { a: 1, constructor: 1 });
+
+    assert.ok(err instanceof TypeError);
+    assert.strictEqual(err.message, 'not a string');
   });
 
   it('keeps a field the schema declares under such a name', async () => {
