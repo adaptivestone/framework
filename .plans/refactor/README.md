@@ -42,8 +42,9 @@ v5.2.x · 5.3.0–5.3.3 · 5.4.0 ─→ shipped
                       + error codes on framework error bodies (P1q phases 0–2)
 5.7.1 (shipped) ────→ no password hash at start + framework-owned File type
                       + dependencies in range, oxc-parser ^0.160.0, Biome 2.6.9
-5.7.2 (unreleased) ─→ CLI stops on SIGTERM/SIGINT (this.signal, stopGracePeriodMs)
+5.7.2 (prepared) ───→ CLI stops on SIGTERM/SIGINT (this.signal, stopGracePeriodMs)
                       + one CLI startup-failure report + config/mongo options/cliOptions
+                      + yup: Object.prototype-named keys stripped, not a 500
 
 Blocking: docs-sweep re-sweep ✅ done → llm-skills generator now unblocked
           P1q is active: phases 0–2 shipped in 5.7.0; Phase 3 (OpenAPI) is next, as 5.8
@@ -72,7 +73,8 @@ flowchart LR
     Minor560 --> Patch561["✅ 5.6.1 shipped: review fixes + peer ranges"]
     Patch561 --> Responses["✅ 5.7.0 shipped: typed responses + error codes"]
     Responses --> Patch571["✅ 5.7.1 shipped: no hash at start + own File type"]
-    Patch571 --> OpenAPI["⏸ 5.8 OpenAPI response contracts"]
+    Patch571 --> Patch572["✅ 5.7.2 prepared: CLI signals + Mongo options"]
+    Patch572 --> OpenAPI["⏸ 5.8 OpenAPI response contracts"]
 
     BunRelease["Bun stable release with fix"] --> BunSupport["✅ Bun support — shipped 5.4.0"]
 
@@ -154,6 +156,7 @@ repository; Markdown remains the reviewed source of truth.
 
 | File                                                                         | Ref          | Summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [release-5.7.2](done/release-5.7.2.md)                                       | Release      | Prepared 2026-11-29: version 5.7.2 (the CLI stops on SIGTERM/SIGINT with per-command `stopGracePeriodMs`; a CLI startup failure is logged once; `config/mongo` `options` + `cliOptions`; yup keys named like `Object.prototype` members no longer answer 500), rate-limiter-flexible 11.6.2. All gates and CI pass.                                                                                                                                                                                                                                                                                                                                                                        |
 | [cli-lifecycle](done/cli-lifecycle.md)                                       | 5.7.2        | Implemented 2026-11-29, ships in 5.7.2: the standalone CLI handles SIGTERM/SIGINT (`this.signal`, per-command `stopGracePeriodMs`, exit 143/130, an app's own listener takes over); a startup failure is logged once and `Cli.run()` resolves `false`; `config/mongo` `options` + `cliOptions`. No startup hook (not needed).                                                                                                                                                                                                                                                                                                                                                              |
 | [release-5.7.1](done/release-5.7.1.md)                                       | Release      | Published to npm and GitHub 2026-11-29: version 5.7.1 (no password hash at server start, `File` as the framework's own type, dependencies in range, `oxc-parser` ^0.160.0, Biome 2.6.9). Dropped by user decision: a timing-hash setting, `@types/*` in dependencies, a second yup check. Reviewed by Astra and Sol; all gates pass.                                                                                                                                                                                                                                                                                                                                                       |
 | [release-5.7.0](done/release-5.7.0.md)                                       | Release      | Published to npm and GitHub 2026-11-22: version 5.7.0 (P1q phases 0–2: typed `HttpResponse` returns, one response writer with `transformResponse`, error codes on framework error bodies); seven review rounds; fixes from two app-upgrade reports (cluster worker teardown, octet-stream size limit and write error, multipart file order); `HttpError` subclasses for 422–503 and `passwordPolicyIssues`; dependencies updated in range, `oxc-parser` ^0.159.0; all gates, Bun suite and Bun packed consumer pass.                                                                                                                                                                       |
@@ -290,6 +293,10 @@ long-TTL memory cache, streamed 413, pagination overflow, CORS `Vary`,
 `createuser --token`; optional peers accept Sentry 11 and vitest 5, and codegen
 requires oxc-parser ^0.152.0. Email case-folding stays queued
 ([email-normalization](queued/email-normalization.md)).
+
+## 5.7.2 — prepared 2026-11-29
+
+User-requested patch release from an app's CLI requests. See [release preparation](done/release-5.7.2.md) and `CHANGELOG.md`: the standalone CLI stops on SIGTERM/SIGINT (a command opts into a grace period with `stopGracePeriodMs` and `this.signal`), a CLI startup failure is reported once, `config/mongo` passes driver options (`options`, `cliOptions`), and yup request keys named like `Object.prototype` members no longer answer 500.
 
 ## 5.7.1 — released 2026-11-29 (npm + GitHub release)
 
