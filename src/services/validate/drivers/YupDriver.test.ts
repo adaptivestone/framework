@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { array, boolean, date, number, object, ref, string } from 'yup';
+import {
+  array,
+  boolean,
+  date,
+  lazy,
+  mixed,
+  number,
+  object,
+  ref,
+  string,
+} from 'yup';
 import { ValidationError } from '../ValidationError.ts';
 import { yupDriver } from './YupDriver.ts';
 
@@ -164,6 +174,78 @@ describe('yupDriver.validate', () => {
 
     assert.ok(err instanceof TypeError);
     assert.strictEqual(err.message, 'fetch failed 1');
+  });
+
+  it('strips an unknown key named like an Object.prototype member', async () => {
+    const schema = object({ a: string().required() });
+
+    for (const key of [
+      'constructor',
+      'toString',
+      'valueOf',
+      'hasOwnProperty',
+      '__proto__',
+    ]) {
+      // JSON.parse, as a request body arrives: `__proto__` is an own key.
+      const data = JSON.parse(`{"a":"x","${key}":1}`);
+      assert.deepStrictEqual(
+        await yupDriver.validate(schema, data),
+        { a: 'x' },
+        key,
+      );
+    }
+  });
+
+  it('strips such keys in nested objects, arrays and lazy schemas', async () => {
+    const schema = object({
+      meta: object({ b: string() }),
+      items: array(object({ c: string() })),
+      later: lazy(() => object({ d: string() })),
+      any: mixed(),
+    });
+
+    const result = await yupDriver.validate(
+      schema,
+      JSON.parse(
+        '{"meta":{"b":"1","toString":1},"items":[{"c":"2","constructor":1}],' +
+          '"later":{"d":"3","valueOf":1},"any":{"constructor":1}}',
+      ),
+    );
+
+    // `mixed()` takes any value as is, so its object keeps the key.
+    assert.deepStrictEqual(result, {
+      meta: { b: '1' },
+      items: [{ c: '2' }],
+      later: { d: '3' },
+      any: { constructor: 1 },
+    });
+  });
+
+  it('keeps a field the schema declares under such a name', async () => {
+    const schema = object({ toString: string().required() });
+
+    assert.deepStrictEqual(
+      await yupDriver.validate(
+        schema,
+        JSON.parse('{"toString":"x","constructor":1}'),
+      ),
+      { toString: 'x' },
+    );
+  });
+
+  it('still answers type issues when such a key comes with them', async () => {
+    const schema = object({ phone: string().trim().required() });
+
+    const err = await rejection(
+      schema,
+      JSON.parse('{"phone":["555"],"constructor":1}'),
+    );
+
+    assert.ok(ValidationError.isValidationError(err));
+    assert.deepStrictEqual(
+      err.issues.map((issue) => issue.path),
+      [['phone']],
+    );
   });
 
   it('still trims a valid string', async () => {
