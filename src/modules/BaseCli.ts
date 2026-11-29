@@ -29,6 +29,9 @@ class Cli extends Base {
   server: Server;
   commands: Record<string, string>;
 
+  /** The command whose `run()` is in progress; `null` before and after it. */
+  protected runningCommand: typeof AbstractCommand | null = null;
+
   constructor(server: Server) {
     super(server.app);
     this.server = server;
@@ -113,7 +116,11 @@ class Cli extends Base {
     console.log(output);
   }
 
-  async run(command: string) {
+  /**
+   * Run a command by name. `signal`, when given, becomes the command's
+   * `this.signal`.
+   */
+  async run(command: string, signal?: AbortSignal) {
     await this.loadCommands();
 
     if (!command) {
@@ -213,16 +220,23 @@ class Cli extends Base {
     }
 
     const c = new Command(this.app, this.commands, parsedArgs.values);
+    if (signal) {
+      c.signal = signal;
+    }
 
-    // A thrown command is one more `false` path (like not-found / bad-args) so
-    // the entry can exit non-zero. Don't rethrow: the entry's `.catch` is
-    // reserved for boot/infra failures, not command failures.
-    const result = await c.run().catch((e: { stack: unknown }) => {
-      this.logger?.error(e.stack);
-      return false;
-    });
-
-    return result;
+    // Startup ends and the command starts here.
+    this.runningCommand = Command;
+    try {
+      // A thrown command is one more `false` path (like not-found / bad-args)
+      // so the entry can exit non-zero. Don't rethrow: a rejection is reserved
+      // for boot/infra failures, not command failures.
+      return await c.run().catch((e: { stack: unknown }) => {
+        this.logger?.error(e.stack);
+        return false;
+      });
+    } finally {
+      this.runningCommand = null;
+    }
   }
 
   static get loggerGroup() {

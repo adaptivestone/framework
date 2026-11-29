@@ -71,6 +71,21 @@ To add the framework to an existing project instead:
 npm install @adaptivestone/framework
 ```
 
+## Upgrade notes (5.7.2)
+
+See the [5.7.2 release notes](CHANGELOG.md). Check these when you upgrade:
+
+- `Cli.run()` no longer rejects when startup fails (config, command loading,
+  models, the Mongo connection): it logs the error and resolves `false`. An
+  entry point that handled the rejection itself no longer receives it.
+- `initAllModels({ waitForConnection: true })` no longer logs a failed
+  connection. Code that calls it outside the CLI should log the rejection.
+- CLI commands stop on SIGTERM and SIGINT (exit code 143 or 130). Where Node
+  runs as PID 1 in a container, a command used to ignore SIGTERM until it was
+  killed; now it stops at once. A command that must finish its work sets
+  `stopGracePeriodMs` and returns when `this.signal` aborts. Signal handlers
+  your app or command installs keep working: the CLI leaves the signal to them.
+
 ## Upgrade notes (5.7.1)
 
 See the [5.7.1 release notes](CHANGELOG.md). `File` from `types.js` is now the

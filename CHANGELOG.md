@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **CLI commands stop cleanly on SIGTERM and SIGINT.** The standalone CLI (`new Cli(…).run()`) handles both signals for its whole run. By default a signal emits `'shutdown'` and exits with 128 + the signal number (143 for SIGTERM, 130 for SIGINT), during startup too. A command that needs time to finish sets `static stopGracePeriodMs`: the first signal then aborts `this.signal`, an `AbortSignal` every command has (never aborted outside the CLI), and the command's return value sets the exit code as usual. When the period runs out, or a second signal comes, the CLI exits with 143 or 130. If the app or the command listens for the signal itself (`process.on('SIGTERM', …)`), the CLI leaves the signal to it. Before, the CLI had no handlers: a command died without `'shutdown'`, and in a container where Node runs as PID 1 it ignored the stop signal until it was killed. Commands run with `app.runCliCommand` inside a server are unchanged.
+- **`config/mongo` passes driver options to `mongoose.connect`.** `options` goes to every connection, and `cliOptions` is merged over it key by key (not deep) when the process runs a CLI command, for example `options: { socketTimeoutMS: 30_000 }` with `cliOptions: { socketTimeoutMS: 0 }` for long migrations. Values are passed as given, `0` and `false` included; a key set to `undefined` in `cliOptions` removes the option, so the connection string decides. When the connection string and the options set the same option, the MongoDB driver resolves it. An `appName` in the options wins over `MONGO_APP_NAME` (which the CLI sets for each command); without one, `MONGO_APP_NAME` is used as before. An app with its own `config/mongo.ts` adds the keys there, because its file replaces the framework's.
+
+### Fixed
+
+- **A CLI startup failure is reported once.** A failed Mongo connection was logged by the connection, again by the model setup, and a third time by the entry point. Now `Cli.run()` logs a startup failure (config, command loading, models, the connection) once, through the logger or, before the logger exists, the console. It then emits `'shutdown'` and resolves `false`, so the entry point exits 1 without printing it again. `initAllModels({ waitForConnection: true })` no longer logs a failed connection: it rejects, and the caller reports it. The HTTP server's connection failure is still logged once.
+
 ## [5.7.1] - 2026-11-29
 
 ### Changed

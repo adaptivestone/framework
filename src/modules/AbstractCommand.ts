@@ -25,6 +25,14 @@ class AbstractCommand extends Base {
 
   args: Record<string, unknown>;
 
+  /**
+   * Aborted on the first SIGTERM or SIGINT while the command runs from the
+   * CLI, if the command sets {@link AbstractCommand.stopGracePeriodMs}.
+   * Never aborted otherwise. Check it between batches, or pass it to calls
+   * that accept a signal.
+   */
+  signal: AbortSignal = new AbortController().signal;
+
   constructor(
     app: IApp,
     commands: Record<string, string>,
@@ -48,6 +56,16 @@ class AbstractCommand extends Base {
    * If true, then this command will get model paths with inheritance
    */
   static isShouldGetModelPaths = true;
+
+  /**
+   * Milliseconds the command gets to stop after SIGTERM or SIGINT.
+   * `0` (default): the CLI exits at once with 128 + the signal number (143 or
+   * 130). Above `0`: `this.signal` is aborted and the command's return value
+   * sets the exit code; if it is still running when the time is up, or a second
+   * signal comes, the CLI exits with 143 or 130. A listener of your own for the
+   * signal (`process.on('SIGTERM', …)`) takes over instead.
+   */
+  static stopGracePeriodMs = 0;
 
   /**
    * Get mongo connection name

@@ -5,6 +5,7 @@ import { hrtime, loadEnvFile } from 'node:process';
 import * as url from 'node:url';
 
 import merge from 'deepmerge';
+import type { ConnectOptions } from 'mongoose';
 import winston from 'winston';
 import type { TLogConfig } from './config/log.ts';
 import type ControllerManager from './controllers/index.ts';
@@ -472,9 +473,10 @@ class Server {
   }
 
   /**
-   * Connect to mongoose if needed
+   * Connect to mongoose if needed. A failure is logged here only with
+   * `reportFailure`; it always rejects.
    */
-  async #mongooseConnect(): Promise<void> {
+  async #mongooseConnect(reportFailure: boolean): Promise<void> {
     const mongoose = (await import('mongoose')).default;
     mongoose.set('strictQuery', true);
 
@@ -496,10 +498,18 @@ class Server {
       // already connected or connecting — nothing to wait for
       return;
     }
-    const connectionParams: {
-      appName?: string;
-    } = {};
-    if (process.env.MONGO_APP_NAME) {
+    const { connectionString, options } = this.app.getConfig('mongo') as {
+      connectionString: string;
+      options?: ConnectOptions;
+    };
+    // Shallow, key by key, values unchanged (in a CLI process `options`
+    // already carries `cliOptions`). An `appName` key in it wins over
+    // MONGO_APP_NAME, even when set to `undefined`.
+    const connectionParams: ConnectOptions = { ...options };
+    if (
+      !Object.hasOwn(connectionParams, 'appName') &&
+      process.env.MONGO_APP_NAME
+    ) {
       if (process.env.MONGO_APP_NAME.length >= 64) {
         // https://github.com/mongodb/specifications/blob/master/source/mongodb-handshake/handshake.md?plain=1#L460
         // all metadata 512 and app name 128, better to keep as low as possible
@@ -508,6 +518,15 @@ class Server {
         );
       } else {
         connectionParams.appName = process.env.MONGO_APP_NAME;
+      }
+    }
+    // A key set to `undefined` removes the option, so the connection string
+    // decides; the driver is not left to ignore it.
+    for (const key of Object.keys(
+      connectionParams,
+    ) as (keyof ConnectOptions)[]) {
+      if (connectionParams[key] === undefined) {
+        delete connectionParams[key];
       }
     }
 
@@ -521,10 +540,7 @@ class Server {
     // commands — can await it. The HTTP server still kicks it off without
     // awaiting.
     try {
-      await mongoose.connect(
-        this.app.getConfig('mongo').connectionString as string,
-        connectionParams,
-      );
+      await mongoose.connect(connectionString, connectionParams);
       this.app.logger.info(
         `MongoDB connection established${appNameLog} in ${(
           performance.now() - startedAt
@@ -535,12 +551,14 @@ class Server {
         console.error(err);
       });
     } catch (error) {
-      this.app.logger.error(
-        `Can't install mongodb connection${appNameLog} after ${(
-          performance.now() - startedAt
-        ).toFixed(0)}ms`,
-        error,
-      );
+      if (reportFailure) {
+        this.app.logger.error(
+          `Can't install mongodb connection${appNameLog} after ${(
+            performance.now() - startedAt
+          ).toFixed(0)}ms`,
+          error,
+        );
+      }
       throw error;
     }
   }
@@ -550,9 +568,11 @@ class Server {
    *
    * `waitForConnection` (model-using CLI commands): block until the mongoose
    * connection is actually established before returning, so the command's first
-   * query doesn't race a not-yet-ready connection. The HTTP server leaves it
-   * `false` — it kicks the connection off and lets requests buffer until ready.
-   * Schema registration below never needs a live connection either way.
+   * query doesn't race a not-yet-ready connection. A failed connection then
+   * rejects without being logged: the caller reports it. The HTTP server leaves
+   * it `false` — it kicks the connection off and lets requests buffer until
+   * ready; a failure is logged once. Schema registration below never needs a
+   * live connection either way.
    */
   async initAllModels({
     waitForConnection = false,
@@ -576,7 +596,9 @@ class Server {
       // Kick the connection off once (shared promise). Not awaited here — model
       // schema registration below works against an unconnected mongoose.
       if (!this.#mongooseConnectionPromise) {
-        this.#mongooseConnectionPromise = this.#mongooseConnect();
+        this.#mongooseConnectionPromise = this.#mongooseConnect(
+          !waitForConnection,
+        );
       }
       for (const [modelName, ModelConstructor] of this.cache
         .modelConstructors) {
@@ -637,20 +659,13 @@ class Server {
           'Waiting for the MongoDB connection to be ready before continuing (caller requested a live connection — avoids racing a not-yet-established connection on the first query)…',
         );
         const waitStartedAt = performance.now();
-        try {
-          await this.#mongooseConnectionPromise;
-          this.app.logger.info(
-            `MongoDB connection ready after ${(
-              performance.now() - waitStartedAt
-            ).toFixed(0)}ms — continuing.`,
-          );
-        } catch (error) {
-          this.app.logger.error(
-            'MongoDB connection failed — aborting (a ready database connection was required).',
-            error,
-          );
-          throw error;
-        }
+        // A failure rejects to the caller, which reports it once.
+        await this.#mongooseConnectionPromise;
+        this.app.logger.info(
+          `MongoDB connection ready after ${(
+            performance.now() - waitStartedAt
+          ).toFixed(0)}ms — continuing.`,
+        );
       } else {
         // HTTP server (and any non-waiting caller): the connection is
         // fire-and-forget, so attach a handler to keep a connect failure from

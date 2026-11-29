@@ -42,6 +42,15 @@ describe('AbstractCommand defaults', () => {
     assert.deepStrictEqual(AbstractCommand.commandArguments, {});
     assert.strictEqual(AbstractCommand.loggerGroup, 'command');
     assert.strictEqual(AbstractCommand.isShouldInitModels, true);
+    assert.strictEqual(AbstractCommand.stopGracePeriodMs, 0);
+  });
+
+  it('gives every command a stop signal that is never aborted by default', () => {
+    const first = new AbstractCommand(appInstance, {}, {});
+    const second = new AbstractCommand(appInstance, {}, {});
+    assert.ok(first.signal instanceof AbortSignal);
+    assert.strictEqual(first.signal.aborted, false);
+    assert.notStrictEqual(first.signal, second.signal);
   });
 
   it('run() warns and resolves false until a subclass overrides it', async () => {
