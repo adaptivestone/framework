@@ -258,6 +258,14 @@ function runMiddleware(
     Promise.resolve(
       // biome-ignore lint/suspicious/noExplicitAny: bridging Express → framework request shape
       (instance as AbstractMiddleware).middleware(req as any, res, settle),
-    ).catch(settle);
+    ).catch((err: unknown) =>
+      // A rejection is an error even without a reason; only `next()` continues.
+      settle(
+        err ||
+          new Error(
+            `Middleware ${entry.Class.name} rejected without a reason (${describeThrown(err)})`,
+          ),
+      ),
+    );
   });
 }
