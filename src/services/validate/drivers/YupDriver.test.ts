@@ -185,6 +185,21 @@ describe('yupDriver.toJsonSchema', () => {
 
     assert.deepStrictEqual(json.properties.code, { type: 'string' });
   });
+
+  it('leaves out a pattern that is invalid in Unicode mode', () => {
+    const schema = object({
+      // biome-ignore lint/complexity/noUselessEscapeInRegex: Unicode mode rejects `\-`
+      phone: string().matches(/^\d{3}\-\d{4}$/),
+      digits: string().matches(/^\d+$/),
+    });
+
+    const json = yupDriver.toJsonSchema?.(schema) as AnyJson;
+
+    assert.deepStrictEqual(json.properties, {
+      phone: { type: 'string' },
+      digits: { type: 'string', pattern: '^\\d+$' },
+    });
+  });
 });
 
 const rejection = (schema: unknown, data: unknown) =>

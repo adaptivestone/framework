@@ -177,6 +177,27 @@ describe('standardSchemaDriver.validate — zod issue params', () => {
     ]);
   });
 
+  it('passes date bounds as dates, as yup does', async () => {
+    const bound = new Date('2020-01-01');
+    const before = new Date('2019-01-01');
+    const after = new Date('2021-01-01');
+    assert.deepStrictEqual(await paramsOf(z.date().min(bound), before), [
+      { min: bound },
+    ]);
+    assert.deepStrictEqual(await paramsOf(z.date().max(bound), after), [
+      { max: bound },
+    ]);
+
+    const exclusive = z.date().superRefine((_value, ctx) => {
+      ctx.addIssue({ code: 'too_small', origin: 'date', minimum: +bound });
+      ctx.addIssue({ code: 'too_big', origin: 'date', maximum: +bound });
+    });
+    assert.deepStrictEqual(await paramsOf(exclusive, bound), [
+      { more: bound },
+      { less: bound },
+    ]);
+  });
+
   it('names an exact .length() on a string or an array `length`', async () => {
     const str = z.string().length(4);
     assert.deepStrictEqual(await paramsOf(str, 'ab'), [{ length: 4 }]);

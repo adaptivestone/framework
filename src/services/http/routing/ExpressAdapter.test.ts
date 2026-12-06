@@ -1140,7 +1140,7 @@ describe('createExpressAdapter — middleware instance caching', () => {
 });
 
 describe('createExpressAdapter — middleware rejecting without a reason', () => {
-  for (const reason of [undefined, null, 0, '']) {
+  for (const reason of [undefined, null, 0, '', false]) {
     it(`stops the chain when a middleware rejects with ${JSON.stringify(reason) ?? 'undefined'}`, async () => {
       class RejectsMw {
         readonly _kind = 'mw';

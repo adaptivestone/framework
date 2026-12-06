@@ -436,7 +436,8 @@ const STRING_FORMATS = new Map([
 /**
  * `email()`/`url()`/`uuid()` → `format` (their built-in regexes are not
  * emitted); `matches()` → `pattern`. A regex with flags gets no `pattern`,
- * which cannot carry them. `describe()` lists only the first `matches()`.
+ * which cannot carry them, nor does one that is invalid in Unicode mode.
+ * `describe()` lists only the first `matches()`.
  */
 function stringFormat(desc: YupDescription): JsonSchema {
   const out: JsonSchema = {};
@@ -446,11 +447,26 @@ function stringFormat(desc: YupDescription): JsonSchema {
       out.format = format;
     }
     const regex = test?.params?.regex;
-    if (test?.name === 'matches' && regex instanceof RegExp && !regex.flags) {
+    if (
+      test?.name === 'matches' &&
+      regex instanceof RegExp &&
+      !regex.flags &&
+      isUnicodePattern(regex.source)
+    ) {
       out.pattern = regex.source;
     }
   }
   return out;
+}
+
+/** JSON Schema tools compile `pattern` in Unicode mode, which rejects `\-`. */
+function isUnicodePattern(source: string): boolean {
+  try {
+    new RegExp(source, 'u');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // draft 2020-12: a nullable scalar becomes a `[type, 'null']` union.

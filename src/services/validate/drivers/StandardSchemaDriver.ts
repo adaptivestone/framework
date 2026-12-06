@@ -87,6 +87,7 @@ export const standardSchemaDriver: ValidatorDriver = {
 
 interface ZodIssue extends StandardSchemaV1.Issue {
   readonly code?: string;
+  readonly origin?: string;
   readonly minimum?: unknown;
   readonly maximum?: unknown;
   readonly inclusive?: boolean;
@@ -106,19 +107,30 @@ function withZodParams(issue: ZodIssue): ValidationIssue {
   return params ? { ...rest, params } : rest;
 }
 
+/** zod 4 reports a date bound in epoch milliseconds; yup passes the `Date`. */
+function zodBound(issue: ZodIssue, bound: unknown): unknown {
+  return issue.origin === 'date' && typeof bound === 'number'
+    ? new Date(bound)
+    : bound;
+}
+
 function zodIssueParams(issue: ZodIssue): Record<string, unknown> | undefined {
   switch (issue.code) {
     // zod renders a missing `inclusive` as exclusive (`>` / `<`).
-    case 'too_small':
+    case 'too_small': {
       if (issue.exact) {
         return { length: issue.minimum };
       }
-      return issue.inclusive ? { min: issue.minimum } : { more: issue.minimum };
-    case 'too_big':
+      const min = zodBound(issue, issue.minimum);
+      return issue.inclusive ? { min } : { more: min };
+    }
+    case 'too_big': {
       if (issue.exact) {
         return { length: issue.maximum };
       }
-      return issue.inclusive ? { max: issue.maximum } : { less: issue.maximum };
+      const max = zodBound(issue, issue.maximum);
+      return issue.inclusive ? { max } : { less: max };
+    }
     case 'invalid_value':
       // Joined exactly like yup's `oneOf` message param.
       return Array.isArray(issue.values)
