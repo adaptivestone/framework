@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [5.7.3] - 2026-12-06
 
+### Changed
+
+- **Dependencies updated within their ranges** (lockfile), including Mongoose 9.13.2, rate-limiter-flexible 11.7.1, Sentry 11.23.0, i18next 27.2.11 and Biome 2.6.10. The `oxc-parser` dev dependency moves to 0.161; the optional peer range (`>=0.156.0 <1`) already allows it, and the generated types are unchanged.
+
 ### Fixed
 
 - **zod validation messages get their i18n values.** A zod message that is an i18n key (for example set with `z.config({ customError })`) was translated without its values, so `"Min characters: {{min}}"` rendered the placeholder as is. zod issues now carry `params` with the names yup uses: `min` and `max`, `length` for an exact length, `more` and `less` for exclusive bounds (`.gt(0)`, `.positive()`, `.lt(10)`), and `values` for enum and literal options, joined with `, ` as yup does. `values` is zod 4 only: zod 3 reports these options with other codes. A zod 4 date bound is passed as a `Date`, as yup does. A custom refinement keeps its own `params`. The submitted value is never included. Other Standard Schema validators are unchanged.
