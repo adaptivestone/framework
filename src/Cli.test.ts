@@ -362,3 +362,77 @@ describe('Cli.run — after the app called server.init() itself', () => {
     assert.ok(captured.join('\n').includes('boom from fixture command'));
   });
 });
+
+/**
+ * Outside tests the stop handlers also cover app code that runs before
+ * `cli.run()`: added by the constructor, removed when `run()` ends.
+ */
+describe('Cli — SIGTERM / SIGINT handlers', () => {
+  const originalArgv = process.argv;
+  const originalFrameworkTest = process.env.FRAMEWORK_TEST;
+  const restoreFrameworkTest = () => {
+    if (originalFrameworkTest === undefined) {
+      delete process.env.FRAMEWORK_TEST;
+    } else {
+      process.env.FRAMEWORK_TEST = originalFrameworkTest;
+    }
+  };
+  afterEach(() => {
+    restoreFrameworkTest();
+    process.argv = originalArgv;
+    mock.restoreAll();
+  });
+
+  const listeners = () => ({
+    SIGTERM: process.listenerCount('SIGTERM'),
+    SIGINT: process.listenerCount('SIGINT'),
+  });
+
+  it('are added by the constructor, removed when run() ends and added again by a later run()', async () => {
+    const before = listeners();
+    const added = { SIGTERM: before.SIGTERM + 1, SIGINT: before.SIGINT + 1 };
+    const kept = new Set([
+      ...process.listeners('SIGTERM'),
+      ...process.listeners('SIGINT'),
+    ]);
+    freshCli();
+    assert.deepStrictEqual(listeners(), before);
+
+    let again: Promise<boolean> | undefined;
+    try {
+      delete process.env.FRAMEWORK_TEST;
+      const cli = freshCli();
+      restoreFrameworkTest();
+      assert.deepStrictEqual(listeners(), added);
+
+      for (const method of ['log', 'info'] as const) {
+        mockImplementation(mock.method(console, method), () => {});
+      }
+      mockImplementation(mock.method(cli.server, 'init'), async () => true);
+      mockImplementation(mock.method(cli.app, 'getConfig'), () => ({}));
+      cli.commands = { okcmd: commandPath('OkCommand') };
+      process.argv = ['node', 'cli.ts', 'okcmd'];
+
+      await assert.strictEqual(await cli.run(), true);
+      assert.deepStrictEqual(listeners(), before);
+
+      delete process.env.FRAMEWORK_TEST;
+      again = cli.run();
+      restoreFrameworkTest();
+      assert.deepStrictEqual(listeners(), added);
+      await assert.strictEqual(await again, true);
+      assert.deepStrictEqual(listeners(), before);
+    } finally {
+      // A failed assertion must not leave real stop handlers in the worker.
+      restoreFrameworkTest();
+      await again?.catch(() => {});
+      for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+        for (const listener of process.listeners(signal)) {
+          if (!kept.has(listener)) {
+            process.off(signal, listener);
+          }
+        }
+      }
+    }
+  });
+});

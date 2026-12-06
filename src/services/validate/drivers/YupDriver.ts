@@ -324,12 +324,20 @@ function mapYupType(desc: YupDescription): JsonSchema {
       return {
         type: 'array',
         items: inner ? describeToJsonSchema(inner) : {},
+        ...countBounds(desc, 'minItems', 'maxItems'),
       };
     }
     case 'string':
-      return { type: 'string' };
+      return {
+        type: 'string',
+        ...countBounds(desc, 'minLength', 'maxLength'),
+        ...stringFormat(desc),
+      };
     case 'number':
-      return { type: hasTest(desc, 'integer') ? 'integer' : 'number' };
+      return {
+        type: hasTest(desc, 'integer') ? 'integer' : 'number',
+        ...numberBounds(desc),
+      };
     case 'boolean':
       return { type: 'boolean' };
     case 'date':
@@ -350,7 +358,115 @@ function isRequired(desc: YupDescription): boolean {
 }
 
 function hasTest(desc: YupDescription, name: string): boolean {
-  return Array.isArray(desc.tests) && desc.tests.some((t) => t?.name === name);
+  return testsOf(desc).some((t) => t?.name === name);
+}
+
+function testsOf(desc: YupDescription): YupTest[] {
+  return Array.isArray(desc.tests) ? desc.tests : [];
+}
+
+/**
+ * String/array `min`/`max`/`length` tests → count bounds. A bound that is not
+ * a whole, non-negative number (a `ref()`) is left out; with `length` and
+ * `min`/`max` together, the tighter bound wins.
+ */
+function countBounds(
+  desc: YupDescription,
+  minKey: string,
+  maxKey: string,
+): JsonSchema {
+  let min: number | undefined;
+  let max: number | undefined;
+  for (const test of testsOf(desc)) {
+    const name = test?.name;
+    if (name !== 'min' && name !== 'max' && name !== 'length') {
+      continue;
+    }
+    const value = test.params?.[name];
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+      continue;
+    }
+    if (name !== 'max') {
+      min = Math.max(min ?? value, value);
+    }
+    if (name !== 'min') {
+      max = Math.min(max ?? value, value);
+    }
+  }
+  const out: JsonSchema = {};
+  if (min !== undefined) {
+    out[minKey] = min;
+  }
+  if (max !== undefined) {
+    out[maxKey] = max;
+  }
+  return out;
+}
+
+/**
+ * Number `min`/`max` tests → `minimum`/`maximum`. `moreThan`/`lessThan` (and
+ * `positive`/`negative`) are the same tests with `more`/`less` params, so they
+ * map to the exclusive keywords. A non-finite bound (a `ref()`) is left out.
+ */
+function numberBounds(desc: YupDescription): JsonSchema {
+  const out: JsonSchema = {};
+  const set = (key: string, value: unknown) => {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      out[key] = value;
+    }
+  };
+  for (const test of testsOf(desc)) {
+    if (test?.name === 'min') {
+      set('minimum', test.params?.min);
+      set('exclusiveMinimum', test.params?.more);
+    } else if (test?.name === 'max') {
+      set('maximum', test.params?.max);
+      set('exclusiveMaximum', test.params?.less);
+    }
+  }
+  return out;
+}
+
+const STRING_FORMATS = new Map([
+  ['email', 'email'],
+  ['url', 'uri'],
+  ['uuid', 'uuid'],
+]);
+
+/**
+ * `email()`/`url()`/`uuid()` → `format` (their built-in regexes are not
+ * emitted); `matches()` → `pattern`. A regex with flags gets no `pattern`,
+ * which cannot carry them, nor does one that is invalid in Unicode mode.
+ * `describe()` lists only the first `matches()`.
+ */
+function stringFormat(desc: YupDescription): JsonSchema {
+  const out: JsonSchema = {};
+  for (const test of testsOf(desc)) {
+    const format = STRING_FORMATS.get(test?.name ?? '');
+    if (format) {
+      out.format = format;
+    }
+    const regex = test?.params?.regex;
+    if (
+      test?.name === 'matches' &&
+      regex instanceof RegExp &&
+      !regex.flags &&
+      isUnicodePattern(regex.source)
+    ) {
+      out.pattern = regex.source;
+    }
+  }
+  return out;
+}
+
+/** JSON Schema tools compile `pattern` in Unicode mode, which rejects `\-`. */
+function isUnicodePattern(source: string): boolean {
+  try {
+    new RegExp(source, 'u');
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // draft 2020-12: a nullable scalar becomes a `[type, 'null']` union.

@@ -82,6 +82,124 @@ describe('yupDriver.toJsonSchema', () => {
   it('returns null for a non-yup value (no describe)', () => {
     assert.strictEqual(yupDriver.toJsonSchema?.({}), null);
   });
+
+  it('maps string bounds, formats and a pattern', () => {
+    const schema = object({
+      name: string().min(2).max(50),
+      email: string().email(),
+      site: string().url(),
+      id: string().uuid(),
+      code: string().matches(/^[A-Z]{3}$/),
+    });
+
+    const json = yupDriver.toJsonSchema?.(schema) as AnyJson;
+
+    assert.deepStrictEqual(json.properties, {
+      name: { type: 'string', minLength: 2, maxLength: 50 },
+      // yup checks these formats with its own regexes; only `format` is emitted.
+      email: { type: 'string', format: 'email' },
+      site: { type: 'string', format: 'uri' },
+      id: { type: 'string', format: 'uuid' },
+      code: { type: 'string', pattern: '^[A-Z]{3}$' },
+    });
+  });
+
+  it('maps inclusive and exclusive number bounds, incl. positive()', () => {
+    const schema = object({
+      qty: number().integer().min(1).max(10),
+      price: number().moreThan(0).lessThan(1000),
+      count: number().integer().positive(),
+      debt: number().negative(),
+    });
+
+    const json = yupDriver.toJsonSchema?.(schema) as AnyJson;
+
+    assert.deepStrictEqual(json.properties, {
+      qty: { type: 'integer', minimum: 1, maximum: 10 },
+      price: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1000 },
+      count: { type: 'integer', exclusiveMinimum: 0 },
+      debt: { type: 'number', exclusiveMaximum: 0 },
+    });
+  });
+
+  it('maps array bounds', () => {
+    const schema = object({ tags: array(string()).min(1).max(100) });
+
+    const json = yupDriver.toJsonSchema?.(schema) as AnyJson;
+
+    assert.deepStrictEqual(json.properties.tags, {
+      type: 'array',
+      items: { type: 'string' },
+      minItems: 1,
+      maxItems: 100,
+    });
+  });
+
+  it('maps an exact length to both bounds', () => {
+    const schema = object({
+      pin: string().length(4),
+      pair: array(number()).length(2),
+      // The tighter bound wins whatever the call order.
+      code: string().length(5).min(3).max(8),
+    });
+
+    const json = yupDriver.toJsonSchema?.(schema) as AnyJson;
+
+    assert.deepStrictEqual(json.properties, {
+      pin: { type: 'string', minLength: 4, maxLength: 4 },
+      pair: {
+        type: 'array',
+        items: { type: 'number' },
+        minItems: 2,
+        maxItems: 2,
+      },
+      code: { type: 'string', minLength: 5, maxLength: 5 },
+    });
+  });
+
+  it('leaves out a bound that is not a plain number (ref, custom test)', () => {
+    const schema = object({
+      low: number(),
+      high: number().min(ref('low')).max(100),
+      name: string().max(ref('$maxLength')),
+      size: number().test('max', 'too big', () => true),
+      half: string().min(1.5),
+    });
+
+    const json = yupDriver.toJsonSchema?.(schema) as AnyJson;
+
+    assert.deepStrictEqual(json.properties.high, {
+      type: 'number',
+      maximum: 100,
+    });
+    assert.deepStrictEqual(json.properties.name, { type: 'string' });
+    assert.deepStrictEqual(json.properties.size, { type: 'number' });
+    // `minLength` takes a whole count only.
+    assert.deepStrictEqual(json.properties.half, { type: 'string' });
+  });
+
+  it('leaves out the pattern of a regex with flags', () => {
+    const schema = object({ code: string().matches(/^abc$/i) });
+
+    const json = yupDriver.toJsonSchema?.(schema) as AnyJson;
+
+    assert.deepStrictEqual(json.properties.code, { type: 'string' });
+  });
+
+  it('leaves out a pattern that is invalid in Unicode mode', () => {
+    const schema = object({
+      // biome-ignore lint/complexity/noUselessEscapeInRegex: Unicode mode rejects `\-`
+      phone: string().matches(/^\d{3}\-\d{4}$/),
+      digits: string().matches(/^\d+$/),
+    });
+
+    const json = yupDriver.toJsonSchema?.(schema) as AnyJson;
+
+    assert.deepStrictEqual(json.properties, {
+      phone: { type: 'string' },
+      digits: { type: 'string', pattern: '^\\d+$' },
+    });
+  });
 });
 
 const rejection = (schema: unknown, data: unknown) =>

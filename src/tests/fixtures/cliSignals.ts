@@ -27,6 +27,14 @@ cli.app.events.on('shutdown', () => {
   fs.writeSync(1, 'SHUTDOWN_EVENT_FIRED\n');
 });
 
+if (process.env.CLI_FIXTURE_PRE_RUN) {
+  // App code between `new Cli()` and `cli.run()` that never finishes.
+  await cli.server.init({ isSkipModelInit: true, isSkipModelLoading: true });
+  setInterval(() => {}, 2 ** 30);
+  fs.writeSync(1, 'PRE_RUN_WAITING\n');
+  await new Promise(() => {});
+}
+
 const result = await cli.run();
 fs.writeSync(1, `CLI_RESULT ${result}\n`);
 process.exit(result ? 0 : 1);

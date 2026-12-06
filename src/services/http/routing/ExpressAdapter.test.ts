@@ -1139,6 +1139,39 @@ describe('createExpressAdapter — middleware instance caching', () => {
   });
 });
 
+describe('createExpressAdapter — middleware rejecting without a reason', () => {
+  for (const reason of [undefined, null, 0, '', false]) {
+    it(`stops the chain when a middleware rejects with ${JSON.stringify(reason) ?? 'undefined'}`, async () => {
+      class RejectsMw {
+        readonly _kind = 'mw';
+        async middleware() {
+          throw reason;
+        }
+      }
+
+      const r = new RouteRegistry();
+      r.root.middlewares.push({
+        // biome-ignore lint/suspicious/noExplicitAny: synthetic mw class
+        Class: RejectsMw as any,
+      });
+      const handler = mock.fn(async (_req: Request, res: Response) => {
+        res.end();
+      });
+      r.registerRoute('GET', '/x', { handler });
+
+      const adapter = createExpressAdapter(r, fakeApp);
+      const next = mock.fn();
+      await adapter(makeReq('GET', '/x'), asExpressRes(makeRes()), next);
+
+      assertCalledTimes(handler, 0);
+      assertCalledTimes(next, 1);
+      const err = next.mock.calls[0]?.arguments[0];
+      assert.ok(err instanceof Error);
+      assert.ok(err.message.includes('RejectsMw'));
+    });
+  }
+});
+
 describe('createExpressAdapter — late middleware rejection', () => {
   it('logs the error when a middleware rejects after calling next()', async () => {
     class LateRejectMw {

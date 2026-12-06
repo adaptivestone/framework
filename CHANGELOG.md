@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [5.7.3] - 2026-12-06
+
+### Changed
+
+- **Dependencies updated within their ranges** (lockfile), including Mongoose 9.13.2, rate-limiter-flexible 11.7.1, Sentry 11.23.0, i18next 27.2.11 and Biome 2.6.10. The `oxc-parser` dev dependency moves to 0.161; the optional peer range (`>=0.156.0 <1`) already allows it, and the generated types are unchanged.
+
+### Fixed
+
+- **zod validation messages get their i18n values.** A zod message that is an i18n key (for example set with `z.config({ customError })`) was translated without its values, so `"Min characters: {{min}}"` rendered the placeholder as is. zod issues now carry `params` with the names yup uses: `min` and `max`, `length` for an exact length, `more` and `less` for exclusive bounds (`.gt(0)`, `.positive()`, `.lt(10)`), and `values` for enum and literal options, joined with `, ` as yup does. `values` is zod 4 only: zod 3 reports these options with other codes. A zod 4 date bound is passed as a `Date`, as yup does. A custom refinement keeps its own `params`. The submitted value is never included. Other Standard Schema validators are unchanged.
+- **The OpenAPI export of yup schemas keeps their bounds.** String `min`/`max`/`length` become `minLength`/`maxLength`, array ones `minItems`/`maxItems`, number `min`/`max` become `minimum`/`maximum`, and `moreThan`/`lessThan` (also `positive()`/`negative()`) `exclusiveMinimum`/`exclusiveMaximum`. `email()`, `url()` and `uuid()` set `format`. Only the first `matches()` sets `pattern`, and only when its regex has no flags and is valid in Unicode mode. A bound given as a `ref()` is left out.
+- **A middleware that rejects without a reason stops the request.** An async middleware that threw or rejected with a falsy reason (such as `undefined`, `null`, `0`, `''` or `false`) was treated as if it had called `next()`, so the rest of the chain and the handler ran. It now answers like any other middleware error. Calling `next()` with no argument still continues.
+- **A signal before `cli.run()` stops the CLI.** The SIGTERM and SIGINT handlers are installed when the `Cli` is constructed, not when `run()` starts, so app code between `new Cli(…)` and `cli.run()`, such as its own `server.init()`, is covered: a signal there emits `'shutdown'` and exits with 143 or 130. Before, the signal had no handler; with Node as PID 1 in a container, it was dropped and the process ran until it was killed.
+
 ## [5.7.2] - 2026-11-29
 
 ### Added

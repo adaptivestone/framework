@@ -1,6 +1,7 @@
 import type {
   JsonSchema,
   StandardSchemaV1,
+  ValidationIssue,
   ValidatorDriver,
 } from '../types.ts';
 import { ValidationError } from '../ValidationError.ts';
@@ -39,7 +40,9 @@ export const standardSchemaDriver: ValidatorDriver = {
     // so don't reject a valid `value` with an empty ValidationError. (An empty
     // `issues` array keeps `result` typed as a failure, hence the `value` read.)
     if (result.issues && result.issues.length > 0) {
-      throw new ValidationError(result.issues);
+      throw new ValidationError(
+        std.vendor === 'zod' ? result.issues.map(withZodParams) : result.issues,
+      );
     }
     return (result as { value?: unknown }).value;
   },
@@ -81,6 +84,68 @@ export const standardSchemaDriver: ValidatorDriver = {
     return null;
   },
 };
+
+interface ZodIssue extends StandardSchemaV1.Issue {
+  readonly code?: string;
+  readonly origin?: string;
+  readonly minimum?: unknown;
+  readonly maximum?: unknown;
+  readonly inclusive?: boolean;
+  readonly exact?: boolean;
+  readonly values?: unknown;
+  readonly params?: unknown;
+}
+
+/**
+ * Gives zod issues the same `params` names yup uses (`min`, `max`, `length`,
+ * `more`, `less`, `values`), so one set of locale strings serves both.
+ * Custom refinements keep their own `params`.
+ */
+function withZodParams(issue: ZodIssue): ValidationIssue {
+  const { params: _, ...rest } = issue;
+  const params = zodIssueParams(issue);
+  return params ? { ...rest, params } : rest;
+}
+
+/** zod 4 reports a date bound in epoch milliseconds; yup passes the `Date`. */
+function zodBound(issue: ZodIssue, bound: unknown): unknown {
+  return issue.origin === 'date' && typeof bound === 'number'
+    ? new Date(bound)
+    : bound;
+}
+
+function zodIssueParams(issue: ZodIssue): Record<string, unknown> | undefined {
+  switch (issue.code) {
+    // zod renders a missing `inclusive` as exclusive (`>` / `<`).
+    case 'too_small': {
+      if (issue.exact) {
+        return { length: issue.minimum };
+      }
+      const min = zodBound(issue, issue.minimum);
+      return issue.inclusive ? { min } : { more: min };
+    }
+    case 'too_big': {
+      if (issue.exact) {
+        return { length: issue.maximum };
+      }
+      const max = zodBound(issue, issue.maximum);
+      return issue.inclusive ? { max } : { less: max };
+    }
+    case 'invalid_value':
+      // Joined exactly like yup's `oneOf` message param.
+      return Array.isArray(issue.values)
+        ? { values: issue.values.join(', ') }
+        : undefined;
+    case 'custom':
+      return typeof issue.params === 'object' &&
+        issue.params !== null &&
+        !Array.isArray(issue.params)
+        ? (issue.params as Record<string, unknown>)
+        : undefined;
+    default:
+      return undefined;
+  }
+}
 
 type ZodToJsonSchema = (
   schema: unknown,
