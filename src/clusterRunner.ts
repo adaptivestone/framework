@@ -122,6 +122,14 @@ function supervisePrimary(
       restartTimers.clear();
       process.exitCode = exitCode;
       resolve();
+      // An IPC channel (a process manager's fork mode, a forked child) is
+      // itself a live handle while a 'message' listener holds it. Close it on
+      // the next turn, so code awaiting `runCluster` can still send a message.
+      setImmediate(() => {
+        if (process.connected) {
+          process.disconnect?.();
+        }
+      });
     }
 
     function finishIfIdle(): void {

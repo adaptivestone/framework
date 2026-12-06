@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **The `runCluster` primary exits on its own under a process manager that forks it with an IPC channel.** Under pm2 in fork mode, for example, the primary stayed alive after its workers had stopped, until the process manager's timeout ran out and it was killed. It now closes the IPC channel once its workers are gone, so it exits with its own exit code (0 after a clean shutdown). Code right after `await runCluster(…)` can still call `process.send`; the channel closes on the next turn of the event loop.
+
 ## [5.7.3] - 2026-12-06
 
 ### Changed
