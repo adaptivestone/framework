@@ -36,13 +36,18 @@ const log = (
 
 /**
  * Stop the CLI on SIGTERM / SIGINT, unless the app or the command listens for
- * that signal itself. Returns a function that removes the handlers.
+ * that signal itself. Returns the controller aborted for a running command
+ * and a function that removes the handlers.
  */
 const installStopSignalHandlers = (
   app: IApp,
-  controller: AbortController,
   runningCommand: () => typeof AbstractCommand | null,
 ) => {
+  const controller = new AbortController();
+  // Tests run in-process: the runner owns the process signals.
+  if (process.env.FRAMEWORK_TEST) {
+    return { controller, remove: () => {} };
+  }
   let stopping = false;
   let graceTimer: NodeJS.Timeout | undefined;
 
@@ -94,19 +99,31 @@ const installStopSignalHandlers = (
     },
   );
 
-  return () => {
+  const remove = () => {
     clearTimeout(graceTimer);
     for (const { signal, handler } of handlers) {
       process.off(signal, handler);
     }
   };
+  return { controller, remove };
 };
 
+/**
+ * A CLI entry. SIGTERM / SIGINT stop it from construction until `run()` ends,
+ * so app code that runs before `run()` is covered too.
+ */
 class Cli extends BaseCli {
+  /** The stop handlers added by the constructor, until `run()` takes them. */
+  private stopSignals: ReturnType<typeof installStopSignalHandlers> | null;
+
   constructor(serverConfig: TFolderConfig) {
     mongoose.set('autoIndex', false); // we do not need create indexes on CLI.
     const server = new Server(serverConfig);
     super(server);
+    this.stopSignals = installStopSignalHandlers(
+      this.app,
+      () => this.runningCommand,
+    );
   }
 
   /**
@@ -114,15 +131,11 @@ class Cli extends BaseCli {
    * or `false` when startup fails (logged once) or the command was not run.
    */
   async run() {
-    const controller = new AbortController();
-    // Tests run in-process: the runner owns the process signals.
-    const removeStopSignalHandlers = process.env.FRAMEWORK_TEST
-      ? () => {}
-      : installStopSignalHandlers(
-          this.app,
-          controller,
-          () => this.runningCommand,
-        );
+    // An earlier run removed them: add them again for this one.
+    const { controller, remove: removeStopSignalHandlers } =
+      this.stopSignals ??
+      installStopSignalHandlers(this.app, () => this.runningCommand);
+    this.stopSignals = null;
     try {
       let result: boolean;
       try {

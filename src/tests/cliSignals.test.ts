@@ -110,6 +110,19 @@ describe('standalone CLI — SIGTERM / SIGINT', () => {
     assertTextNotMatch(getOutput(), /CLI_RESULT/);
   });
 
+  it('a signal during app code before run() emits shutdown and exits 143', async () => {
+    const { child, getOutput } = spawnCli([], { CLI_FIXTURE_PRE_RUN: '1' });
+    await waitForMarker(child, getOutput, /PRE_RUN_WAITING/);
+
+    child.kill('SIGTERM');
+    const { code, signal } = await waitForExit(child, getOutput);
+
+    assert.strictEqual(signal, null, getOutput());
+    assert.strictEqual(code, 143, getOutput());
+    assertTextMatch(getOutput(), /SHUTDOWN_EVENT_FIRED/);
+    assertTextNotMatch(getOutput(), /CLI_RESULT/);
+  });
+
   for (const [sig, expected] of [
     ['SIGTERM', 143],
     ['SIGINT', 130],
