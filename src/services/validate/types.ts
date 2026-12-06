@@ -73,10 +73,10 @@ export interface ValidationIssue {
   readonly message: string;
   readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>;
   /**
-   * Extra context for message interpolation (e.g., yup populates `min`,
-   * `max`, `length` for those validators). Passed to `t(message, fallback,
-   * params)` when the framework auto-translates so i18n placeholders
-   * like `{{min}}` resolve to actual values.
+   * Values for i18n placeholders such as `{{min}}`. Yup issues carry yup's
+   * params; zod issues get the same names (`min`, `max`, `length`, `more`,
+   * `less`, `values`) plus a custom refinement's own `params`. Passed to
+   * `t(message, params)` when the message is an i18n key.
    */
   readonly params?: Record<string, unknown>;
 }
