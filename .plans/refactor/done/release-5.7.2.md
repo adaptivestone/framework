@@ -44,11 +44,26 @@ heavy machine load had 5 hook timeouts in unrelated files), `npm run smoke`,
 packaging, codecov/patch). The yup fix: Node suite with Redis, both type
 checks, Biome; CI green on PR #93, codecov/patch included.
 
-## Publish
+## Publication
 
-1. Merge the release PR.
-2. The owner publishes `npm publish` from main.
-3. Tag `5.7.2` on the merge commit and a GitHub release with the changelog
-   section.
-4. Merge the docs PR (adaptivestone/framework-documentation#48), tell the app
-   it is on npm, and move the example project to 5.7.2.
+The user merged the release PR #92 on 2026-11-29 and published 5.7.2 to npm
+the same day (`latest`). npm records `gitHead` `54ae774`, the #92 merge commit.
+The published tarball's shasum `24b165bdae4d854129b2286b4394242232ef16b1`
+matches a local `npm pack` of that commit after `npm run gen` and
+`npm run build`. The `5.7.2` tag points at `54ae774`; the GitHub release was
+cut the same day (Latest).
+
+Docs adaptivestone/framework-documentation#48 merged the same day. The app
+that sent the requests was told; it is moving its own CLI shutdown onto
+`this.signal` and `stopGracePeriodMs`, and its Mongo connection settings onto
+`options` and `cliOptions`.
+
+The example project moves to framework ^5.7.2 in
+adaptivestone/framework-example-project#76, with its other dependencies
+updated in range. It adds `NormalizeEmails`, a long data job that stops
+cleanly on SIGTERM or SIGINT, and a `config/mongo.ts` that spreads the
+framework defaults and sets `cliOptions: { maxPoolSize: 10 }`. Verified in
+Docker against the published package: gen, check, check:types, test:ci 12/12,
+Bun 12/12, routes, openapi, and a live SIGTERM run on a scratch database (it
+stopped after 10,606 of 30,000 updates with exit 1; the rerun finished the
+rest).
