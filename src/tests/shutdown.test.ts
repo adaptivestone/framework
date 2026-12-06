@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, fork, spawn } from 'node:child_process';
 import http from 'node:http';
 import net from 'node:net';
 import { afterEach, describe, it } from 'node:test';
@@ -14,6 +14,9 @@ const fixture = fileURLToPath(
 );
 const clusterFixture = fileURLToPath(
   new URL('./fixtures/clusterShutdownServer.ts', import.meta.url),
+);
+const clusterIpcFixture = fileURLToPath(
+  new URL('./fixtures/clusterIpcPrimary.ts', import.meta.url),
 );
 const crashFixture = fileURLToPath(
   new URL('./fixtures/crashSentryServer.ts', import.meta.url),
@@ -72,6 +75,32 @@ const spawnClusterFixture = (port: number) => {
     out += d.toString();
   });
   return { child, getOutput: () => out };
+};
+
+// fork() gives the primary an IPC channel, as a process manager's fork mode
+// does. It runs on this runtime's binary, so Bun runs the fixture under Bun.
+const forkClusterIpcFixture = () => {
+  const child = fork(clusterIpcFixture, [], {
+    env: childEnv(),
+    execArgv: [],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  });
+  let out = '';
+  child.stdout?.on('data', (d) => {
+    out += d.toString();
+  });
+  child.stderr?.on('data', (d) => {
+    out += d.toString();
+  });
+  child.on('message', (message) => {
+    out += `IPC_MESSAGE:${String(message)}\n`;
+  });
+  // 'close' follows 'exit' once stdio and the IPC channel have closed, so
+  // every message the child sent has arrived by then.
+  const closed = new Promise<void>((resolve) => {
+    child.once('close', () => resolve());
+  });
+  return { child, getOutput: () => out, closed };
 };
 
 const spawnCrashFixture = (mode?: string) => {
@@ -396,6 +425,29 @@ describe('graceful shutdown + listen failure (doc 12)', () => {
       getOutput(),
       /SHUTDOWN_TEARDOWN_DONE:\d+\n[\s\S]*WORKER_EXITED:0:null:true\n[\s\S]*PRIMARY_FINISHED/,
     );
+  });
+
+  it('exits a forked cluster primary that listens for IPC messages once its workers stop', {
+    timeout: 40000,
+  }, async () => {
+    const { child, getOutput, closed } = forkClusterIpcFixture();
+    running.push(child);
+
+    await waitForMarker(
+      child,
+      getOutput,
+      /WORKER_READY:\d+\n[\s\S]*WORKER_READY:\d+\n/,
+    );
+    child.kill('SIGTERM');
+
+    // The listener keeps the IPC channel open: unless the primary closes it,
+    // the primary outlives its workers until it is killed.
+    const { code, signal } = await waitForExit(child, getOutput, 5_000);
+    await closed;
+    assert.strictEqual(code, 0, getOutput());
+    assert.strictEqual(signal, null);
+    // Sent right after `runCluster` resolved, before the channel closed.
+    assertTextMatch(getOutput(), /IPC_MESSAGE:PRIMARY_FINISHED/);
   });
 
   it('a second server on a taken port exits non-zero (no zombie)', {
