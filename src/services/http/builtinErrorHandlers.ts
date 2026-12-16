@@ -24,13 +24,7 @@ export const validationFailedMessage = (req: FrameworkRequest) =>
 
 /** Levels the registry may log a handled error at (winston leveled methods). */
 export type ErrorLogLevel =
-  | 'error'
-  | 'warn'
-  | 'info'
-  | 'http'
-  | 'verbose'
-  | 'debug'
-  | 'silly';
+  'error' | 'warn' | 'info' | 'http' | 'verbose' | 'debug' | 'silly';
 
 /** What a handler returns to produce a response; `null`/`undefined` = pass. */
 export interface ErrorHandlerResult {
@@ -167,8 +161,7 @@ export interface RegisteredErrorHandler {
 }
 
 type MongooseFieldError =
-  | mongoose.Error.ValidatorError
-  | mongoose.Error.CastError;
+  mongoose.Error.ValidatorError | mongoose.Error.CastError;
 
 /**
  * Mongoose spreads the schema-defined constraint onto a `ValidatorError`'s
