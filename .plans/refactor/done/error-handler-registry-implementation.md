@@ -373,13 +373,7 @@ import { HttpError } from './httpErrors.ts';
 
 /** Levels the registry may log a handled error at (winston leveled methods). */
 export type ErrorLogLevel =
-  | 'error'
-  | 'warn'
-  | 'info'
-  | 'http'
-  | 'verbose'
-  | 'debug'
-  | 'silly';
+  'error' | 'warn' | 'info' | 'http' | 'verbose' | 'debug' | 'silly';
 
 /** What a handler returns to produce a response; `null`/`undefined` = pass. */
 export interface ErrorHandlerResult {
