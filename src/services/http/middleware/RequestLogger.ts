@@ -9,22 +9,24 @@ class RequestLogger extends AbstractMiddleware {
 
   async middleware(req: FrameworkRequest, res: Response, next: NextFunction) {
     const startTime = performance.now();
-    // Log the path only, not `req.url` — the query string can carry secrets
-    // (e.g. `/auth/verify?verification_token=…`).
-    const text = `Request is  [${req.method}] ${req.path}`;
+    // Both the path and query may contain credentials. The registered
+    // template only becomes available after route matching.
+    const method = req.method;
     // Probes hit the built-in Health controller (default mount) every few
     // seconds: log them only when they fail.
     const isProbe = req.path.startsWith('/health/');
     if (!isProbe) {
-      this.logger?.info(text);
+      this.logger?.info(`Request [${method}]`);
     }
     res.on('finish', () => {
       if (isProbe && res.statusCode < 400) {
         return;
       }
       const end = performance.now();
+      const route =
+        typeof req.route?.path === 'string' ? req.route.path : 'unmatched';
       this.logger?.[isProbe ? 'warn' : 'info'](
-        `Finished ${text}. Status: ${res.statusCode}.  [${(end - startTime).toFixed(2)} ms]`,
+        `Finished request [${method}] ${route}. Status: ${res.statusCode}.  [${(end - startTime).toFixed(2)} ms]`,
       );
     });
     next();

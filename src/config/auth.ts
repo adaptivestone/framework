@@ -9,6 +9,9 @@ export default {
   // and throws with the `generateRandomBytes` hint if it's missing.
   saltSecret: process.env.AUTH_SALT,
   isAuthWithVerificationFlow: true,
+  // Applies to newly issued password reset links. Verification links have
+  // their own lifetime.
+  passwordRecoveryTtlMinutes: 30,
   // Registration/reset only. Existing passwords remain valid at login.
   passwordPolicy: { minLength: 15, maxLength: 128 },
   // Password hashing cost for the v2 scrypt scheme. `ln` = log2(N). Raise over

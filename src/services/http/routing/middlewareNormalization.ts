@@ -5,6 +5,7 @@
  */
 
 import type AbstractMiddleware from '../middleware/AbstractMiddleware.ts';
+import RoleMiddleware, { isRoleList } from '../middleware/Role.ts';
 import type { MiddlewareEntry } from './RouteNode.ts';
 
 export type MiddlewareSpec =
@@ -33,6 +34,15 @@ export function normalizeMiddleware(spec: MiddlewareSpec): MiddlewareEntry {
     ) {
       throw new TypeError(
         `normalizeMiddleware: tuple form expected a params object but got ${params === null ? 'null' : Array.isArray(params) ? 'array' : typeof params}`,
+      );
+    }
+    if (
+      Class === RoleMiddleware &&
+      'roles' in params &&
+      !isRoleList(params.roles)
+    ) {
+      throw new TypeError(
+        'normalizeMiddleware: RoleMiddleware params.roles must be an array of non-empty role strings',
       );
     }
     return {

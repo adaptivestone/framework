@@ -338,7 +338,13 @@ class Auth extends AbstractController {
 
     return builtInResponse(
       req,
-      HttpResponse.json(200, { data: { token, user: user.getPublic() } }),
+      HttpResponse.json(
+        200,
+        { data: { token, user: user.getPublic() } },
+        {
+          headers: { 'Cache-Control': 'no-store' },
+        },
+      ),
       res,
     );
   }

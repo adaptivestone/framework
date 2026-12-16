@@ -177,6 +177,53 @@ describe('user model', () => {
   });
 
   describe('getUserByPasswordRecoveryToken', () => {
+    it('expires new reset links after 30 minutes by default and accepts a configured lifetime', async () => {
+      const account = await getUserModel().create({
+        email: 'lifetime@test.com',
+      });
+      const config = appInstance.getConfig('auth');
+      const original = config.passwordRecoveryTtlMinutes;
+      try {
+        for (const minutes of [30, 5]) {
+          if (minutes !== 30) {
+            appInstance.updateConfig('auth', {
+              passwordRecoveryTtlMinutes: minutes,
+            });
+          }
+          const before = Date.now();
+          const { until } =
+            await userHelpers.generateUserPasswordRecoveryToken(account);
+          const duration = minutes * 60_000;
+          assert.ok(
+            until >= before + duration && until <= Date.now() + duration,
+          );
+          assert.strictEqual(
+            account.passwordRecoveryTokens[0].until?.getTime(),
+            until,
+          );
+        }
+        for (const invalid of [
+          0,
+          -1,
+          1.5,
+          Number.NaN,
+          Number.MAX_SAFE_INTEGER,
+        ]) {
+          appInstance.updateConfig('auth', {
+            passwordRecoveryTtlMinutes: invalid,
+          });
+          await assert.rejects(
+            userHelpers.generateUserPasswordRecoveryToken(account),
+            /passwordRecoveryTtlMinutes/,
+          );
+        }
+      } finally {
+        appInstance.updateConfig('auth', {
+          passwordRecoveryTtlMinutes: original,
+        });
+      }
+    });
+
     it('should NOT work for non valid token', async () => {
       await assertRejectsValue(
         getUserModel().getUserByPasswordRecoveryToken('fake one'),
@@ -297,12 +344,18 @@ describe('token security (doc 01)', () => {
   const email = 'token-sec@test.com';
   let user: InstanceType<TUser>;
 
-  it('declares an index on sessionTokens.token', () => {
-    assert.ok(
-      getUserModel()
-        .schema.indexes()
-        .some(([keys]) => Object.hasOwn(keys, 'sessionTokens.token')),
-    );
+  it('declares indexes for all token lookups', () => {
+    const indexes = getUserModel().schema.indexes();
+    for (const path of [
+      'sessionTokens.token',
+      'verificationTokens.token',
+      'passwordRecoveryTokens.token',
+    ]) {
+      assert.ok(
+        indexes.some(([keys]) => Object.hasOwn(keys, path)),
+        `missing index on ${path}`,
+      );
+    }
   });
 
   it('issues random base64url tokens that differ each call', async () => {
@@ -323,10 +376,32 @@ describe('token security (doc 01)', () => {
   it('stores only the token hash, never the raw token', async () => {
     const { token } = await user.generateToken();
     const doc = await getUserModel().findOne({ email }).orFail();
-    const serialized = JSON.stringify(doc);
+    const serialized = JSON.stringify(doc.toObject());
 
     assert.ok(!serialized.includes(token));
     assert.ok(serialized.includes(hashToken(token)));
+  });
+
+  it('omits credential fields from JSON while preserving document fields', async () => {
+    const account = await getUserModel().create({
+      email: 'json-user@test.com',
+      password: userPassword,
+      sessionTokens: [{ token: 'session-marker' }],
+      verificationTokens: [{ token: 'verification-marker' }],
+      passwordRecoveryTokens: [{ token: 'recovery-marker' }],
+    });
+    const output = JSON.parse(JSON.stringify({ account })).account;
+    assert.strictEqual(output.email, account.email);
+    for (const key of [
+      'password',
+      'sessionTokens',
+      'verificationTokens',
+      'passwordRecoveryTokens',
+    ]) {
+      assert.ok(!Object.hasOwn(output, key));
+      assert.ok(Object.hasOwn(account.toObject(), key));
+    }
+    assert.strictEqual(account.sessionTokens[0].token, 'session-marker');
   });
 
   it('rejects a session token whose `valid` is in the past', async () => {
@@ -510,6 +585,137 @@ describe('token security (doc 01)', () => {
       assert.strictEqual(await model.getUserByToken(loggedOut), false);
       assert.ok(await model.getUserByToken(issued));
     });
+  });
+});
+
+describe('credential changes invalidate auth state', () => {
+  for (const field of ['password', 'email'] as const) {
+    it(`changing the ${field} revokes old links and sessions`, async () => {
+      const model = getUserModel();
+      const email = `credentials-${field}@test.com`;
+      const user = await model.create({
+        email,
+        password: userPassword,
+        isVerified: true,
+      });
+      const session = await user.generateToken();
+      const verification =
+        await userHelpers.generateUserVerificationToken(user);
+      const recovery =
+        await userHelpers.generateUserPasswordRecoveryToken(user);
+      user[field] =
+        field === 'email'
+          ? 'credentials-updated@test.com'
+          : 'New password after reset';
+      await user.save();
+      const stored = await model.findById(user._id).orFail();
+      assert.strictEqual(stored.isVerified, field === 'password');
+      assert.strictEqual(stored.sessionTokens.length, 0);
+      assert.strictEqual(stored.verificationTokens.length, 0);
+      assert.strictEqual(stored.passwordRecoveryTokens.length, 0);
+      assert.strictEqual(await model.getUserByToken(session.token), false);
+      await assertRejectsValue(
+        model.getUserByVerificationToken(verification.token),
+        new Error('User not exists'),
+      );
+      await assertRejectsValue(
+        model.getUserByPasswordRecoveryToken(recovery.token),
+        new Error('User not exists'),
+      );
+    });
+  }
+
+  it('preserves verification and sessions when saving unrelated changes', async () => {
+    const model = getUserModel();
+    const user = await model.create({
+      email: 'role-only@test.com',
+      password: userPassword,
+      isVerified: true,
+    });
+    const { token } = await user.generateToken();
+    user.email = 'role-only@test.com';
+    user.roles.push('editor');
+    await user.save();
+    const stored = await model.getUserByToken(token);
+    assert.ok(stored);
+    assert.strictEqual(stored.isVerified, true);
+  });
+
+  it('a fresh session issued with an unsaved password change replaces old sessions', async () => {
+    const model = getUserModel();
+    const email = 'credential-fresh-session@test.com';
+    const user = await model.create({ email, password: userPassword });
+    const { token: oldSession } = await user.generateToken();
+
+    user.password = 'Fresh session password';
+    const { token: freshSession } = await user.generateToken();
+
+    assert.strictEqual(await model.getUserByToken(oldSession), false);
+    assert.ok(await model.getUserByToken(freshSession));
+    const stored = await model.findOne({ email }).orFail();
+    assert.deepStrictEqual(
+      [...stored.sessionTokens].map((token) => token.token),
+      [hashToken(freshSession)],
+    );
+  });
+
+  it('a token redeemed from a stale document cannot restore verification after an email change', async () => {
+    const model = getUserModel();
+    const oldEmail = 'credential-stale-verify-old@test.com';
+    const newEmail = 'credential-stale-verify-new@test.com';
+    const created = await model.create({
+      email: oldEmail,
+      password: userPassword,
+    });
+    const { token } = await userHelpers.generateUserVerificationToken(created);
+    const stale = await model.getUserByVerificationToken(token, {
+      save: false,
+    });
+    stale.isVerified = true;
+
+    const current = await model.findById(created._id).orFail();
+    current.email = newEmail;
+    await current.save();
+
+    await assert.rejects(stale.save(), {
+      name: /^(VersionError|DocumentNotFoundError)$/,
+    });
+    const stored = await model.findById(created._id).orFail();
+    assert.strictEqual(stored.email, newEmail);
+    assert.strictEqual(stored.isVerified, false);
+    assert.strictEqual(stored.verificationTokens.length, 0);
+    await assertRejectsValue(
+      model.getUserByVerificationToken(token),
+      new Error('User not exists'),
+    );
+  });
+
+  it('a stale document cannot issue a link after the email changes', async () => {
+    const model = getUserModel();
+    const oldEmail = 'credential-stale-issue-old@test.com';
+    const newEmail = 'credential-stale-issue-new@test.com';
+    const stale = await model.create({
+      email: oldEmail,
+      password: userPassword,
+    });
+    const staleRecovery = await model.findById(stale._id).orFail();
+    const current = await model.findById(stale._id).orFail();
+    current.email = newEmail;
+    await current.save();
+
+    const conflict = { name: /^(VersionError|DocumentNotFoundError)$/ };
+    await assert.rejects(
+      userHelpers.generateUserVerificationToken(stale),
+      conflict,
+    );
+    await assert.rejects(
+      userHelpers.generateUserPasswordRecoveryToken(staleRecovery),
+      conflict,
+    );
+    const stored = await model.findById(stale._id).orFail();
+    assert.strictEqual(stored.email, newEmail);
+    assert.strictEqual(stored.passwordRecoveryTokens.length, 0);
+    assert.strictEqual(stored.verificationTokens.length, 0);
   });
 });
 

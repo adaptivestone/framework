@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { assertThrowsLike } from '../../../tests/assertions.ts';
 import type AbstractMiddleware from '../middleware/AbstractMiddleware.ts';
+import Role from '../middleware/Role.ts';
 import {
   type MiddlewareSpec,
   normalizeMiddleware,
@@ -81,6 +82,36 @@ describe('normalizeMiddleware', () => {
         // biome-ignore lint/suspicious/noExplicitAny: deliberate bad input
         normalizeMiddleware('plain-string' as any),
       TypeError,
+    );
+  });
+
+  it('rejects malformed options for the built-in Role middleware', () => {
+    for (const params of [
+      { roles: 'administrator' },
+      { roles: [1] },
+      { roles: [''] },
+      { roles: [' \t '] },
+      { roles: undefined },
+    ]) {
+      assertThrowsLike(
+        () => normalizeMiddleware([Role, params]),
+        'params.roles must be an array of non-empty role strings',
+      );
+    }
+  });
+
+  it('preserves missing and empty Role lists and custom subclasses', () => {
+    class CustomRole extends Role {
+      async middleware() {
+        await Promise.resolve();
+      }
+    }
+
+    assert.strictEqual(normalizeMiddleware([Role, {}]).Class, Role);
+    assert.strictEqual(normalizeMiddleware([Role, { roles: [] }]).Class, Role);
+    assert.strictEqual(
+      normalizeMiddleware([CustomRole, { roles: 'custom-format' }]).Class,
+      CustomRole,
     );
   });
 });

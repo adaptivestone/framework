@@ -84,6 +84,48 @@ describe('role middleware methods', () => {
     );
     assert.ok(!isCalled);
   });
+
+  it('denies malformed Role options when used directly', async () => {
+    const req = {
+      appInfo: {
+        user: { roles: ['admin'] },
+      },
+    };
+    const middleware = new Role(appInstance, {
+      roles: 'administrator',
+    });
+
+    await assert.rejects(
+      middleware.middleware(
+        req as FrameworkRequest &
+          GetUserByTokenAppInfo & { user: InstanceType<TUser> },
+        {} as Response,
+        () => assert.fail('malformed options must not call next'),
+      ),
+      ForbiddenError,
+    );
+  });
+
+  it('fails closed if registered Role params are mutated after validation', async () => {
+    const params: Record<string, unknown> = { roles: ['administrator'] };
+    const middleware = new Role(appInstance, params);
+    params.roles = 'administrator';
+    const req = {
+      appInfo: {
+        user: { roles: ['admin'] },
+      },
+    };
+
+    await assert.rejects(
+      middleware.middleware(
+        req as FrameworkRequest &
+          GetUserByTokenAppInfo & { user: InstanceType<TUser> },
+        {} as Response,
+        () => assert.fail('malformed options must not call next'),
+      ),
+      ForbiddenError,
+    );
+  });
 });
 
 /**

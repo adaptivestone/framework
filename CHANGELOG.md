@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [5.7.5] - 2026-12-15
+
+### Security
+
+- Saving an existing user with a changed email clears verification, sessions and pending email links. Changing the password revokes prior sessions and recovery links, including for administrative updates. Newly issued recovery links expire after 30 minutes by default. Set `auth.passwordRecoveryTtlMinutes` to adjust this.
+- JSON serialization of a standard `User` document omits the password and token arrays. Login responses carry `Cache-Control: no-store`.
+- `Role` requires an array of non-empty role names when configured. A string can no longer grant access through a partial match.
+- Request logs use the matched route template. Body parsing failures no longer include input fragments in the log. The default log masking list covers additional token fields, `saltSecret`, `Set-Cookie` and `X-Health-Token`. Winston metadata arguments receive the same masking as named fields.
+- Multipart requests have a total size limit that includes part headers and boundaries. Each part also has a separate limit for header names and values. The existing file and field limits still apply.
+
+### Fixed
+
+- JSON preserves UTF-8 characters split across incoming chunks, including for mapped JSON media types.
+- The `User` schema indexes verification and password recovery token hashes. Plan the index builds for large collections.
+
+### Changed
+
+- The test suite uses `mongodb-memory-server` 12 with a patched MongoDB driver. The optional test peer accepts both 11 and 12.
+
 ## [5.7.4] - 2026-12-06
 
 ### Fixed

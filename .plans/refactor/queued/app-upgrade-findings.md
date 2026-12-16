@@ -95,8 +95,9 @@ needs a decision. Versions are targets, not promises.
 - **Redaction (FW1).** Messages, stacks and nested `Error` fields can carry
   values the redact list names. Decide with
   [logging-facade-and-pino](logging-facade-and-pino.md); includes the decision
-  on what the framework logs about client errors (the body-parser message and
-  the Mongoose safety-net field path, kept as in 5.6.1 for 5.7.0).
+  on what the framework logs about client errors. 5.7.5 removes the body
+  parser's raw error text at the source. The Mongoose safety-net field path
+  and the general policy for messages and stacks remain open.
 - **Console fields (FW8).** The console transport prints only the message and
   drops structured fields.
 - **Unhandled rejections (FW7).** Only logged; an opt-in crash policy.

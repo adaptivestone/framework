@@ -857,6 +857,7 @@ describe('auth', () => {
       const responseBody = await response.json();
 
       assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.headers.get('cache-control'), 'no-store');
       assert.notStrictEqual(responseBody.data, undefined);
       assert.notStrictEqual(responseBody.data.token, undefined);
     });

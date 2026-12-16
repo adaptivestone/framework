@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import Transport from 'winston-transport';
 import { appInstance } from '../helpers/appInstance.ts';
-import type { TUser } from '../models/User.ts';
+import { type TUser, userHelpers } from '../models/User.ts';
 import CreateUser from './CreateUser.ts';
 
 // `genTypes.d.ts` is not part of this repo's own tsc program, so `getModel`
@@ -88,6 +88,59 @@ describe('CreateUser command (doc 20)', () => {
     assert.ok(user);
     assert.strictEqual(user.email, email);
     assert.ok(!captured.join('\n').includes(token));
+  });
+
+  it('invalidates old auth state on --update and preserves its requested fresh --token session', async (t) => {
+    const model = getUserModel();
+    const oldEmail = 'cu-credential-old@example.com';
+    const newEmail = 'cu-credential-new@example.com';
+    const existing = await model.create({
+      email: oldEmail,
+      password: 'old-cli-password',
+      isVerified: true,
+    });
+    const { token: oldSession } = await existing.generateToken();
+    const { token: verification } =
+      await userHelpers.generateUserVerificationToken(existing);
+    const { token: recovery } =
+      await userHelpers.generateUserPasswordRecoveryToken(existing);
+    const printed: string[] = [];
+    t.mock.method(console, 'log', (line: string) => printed.push(line));
+
+    const result = await new CreateUser(
+      appInstance,
+      {},
+      {
+        id: existing.id,
+        email: newEmail,
+        password: 'new-cli-password',
+        update: true,
+        token: true,
+      },
+    ).run();
+
+    assert.strictEqual(result, true);
+    const match = printed
+      .join('\n')
+      .match(/Session token \(valid until [^)]+\): ([A-Za-z0-9_-]{43})$/m);
+    assert.ok(match, 'fresh token line printed');
+    const [, freshSession] = match;
+    const updated = await model.findOne({ email: newEmail }).orFail();
+    assert.strictEqual(updated.isVerified, false);
+    assert.strictEqual(updated.sessionTokens.length, 1);
+    assert.strictEqual(await model.getUserByToken(oldSession), false);
+    assert.ok(await model.getUserByToken(freshSession));
+    await assert.rejects(
+      model.getUserByVerificationToken(verification),
+      new Error('User not exists'),
+    );
+    await assert.rejects(
+      model.getUserByPasswordRecoveryToken(recovery),
+      new Error('User not exists'),
+    );
+    assert.ok(
+      await model.getUserByEmailAndPassword(newEmail, 'new-cli-password'),
+    );
   });
 });
 

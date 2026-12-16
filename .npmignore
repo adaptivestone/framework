@@ -10,8 +10,12 @@
 /.github/*
 **/*.test.js
 **/*.test.ts
+**/*.node-test.*
 /src/**
 tsconfig.json
+tsconfig.tests.json
+AGENTS.md
+CLAUDE.md
 vitest.config.ts
 genTypes.d.ts
 biome.json

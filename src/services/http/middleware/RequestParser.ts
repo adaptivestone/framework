@@ -1,12 +1,9 @@
 import { unlink } from 'node:fs/promises';
 import type { IncomingHttpHeaders } from 'node:http';
+import type { Transform } from 'node:stream';
+import { StringDecoder } from 'node:string_decoder';
 import type { NextFunction, Response } from 'express';
-import formidable, {
-  json,
-  multipart,
-  octetstream,
-  querystring,
-} from 'formidable';
+import formidable, { multipart, octetstream, querystring } from 'formidable';
 import type ThttpConfig from '../../../config/http.ts';
 import { normalizeContentType } from '../../validate/contentType.ts';
 import type { FrameworkRequest } from '../HttpServer.ts';
@@ -16,13 +13,62 @@ import AbstractMiddleware from './AbstractMiddleware.ts';
 /** Built-in body formats that other media types can be parsed as. */
 export type RequestBodyFormat = 'json' | 'urlencoded';
 
-const bodyFormats = {
-  json: { plugin: json, mediaType: 'application/json' },
-  urlencoded: {
-    plugin: querystring,
-    mediaType: 'application/x-www-form-urlencoded',
-  },
-} as const;
+const defaultJsonBodySize = 2 * 1024 * 1024;
+const multipartPartOverhead = 4 * 1024;
+const maxMultipartOverhead = 1024 * 1024;
+
+class RequestBodyTooLargeError extends Error {}
+
+/** Count the bytes Formidable buffers for each part, including duplicate headers. */
+function limitPartHeaders(
+  form: ReturnType<typeof formidable>,
+  maxBytes: number,
+  onLimit: () => void,
+) {
+  // Formidable 3 exposes complete headers to onPart only after buffering.
+  // Observe its multipart plugin's stream before the first request chunk.
+  form.on('pluginsResults', () => {
+    const { type, _parser: parser } = form as unknown as {
+      type?: string;
+      _parser?: Transform;
+    };
+    if (type !== 'multipart' || !parser) {
+      return;
+    }
+    let bytes = 0;
+    parser.on('data', ({ name, start, end }) => {
+      if (name === 'partBegin') {
+        bytes = 0;
+      }
+      if (name !== 'headerField' && name !== 'headerValue') {
+        return;
+      }
+      bytes += end - start;
+      if (bytes > maxBytes) {
+        onLimit();
+        parser.destroy(new RequestBodyTooLargeError());
+      }
+    });
+  });
+}
+
+/** Reads bounded JSON while preserving UTF-8 characters split across chunks. */
+async function readJsonBody(req: FrameworkRequest, maxBytes: number) {
+  const decoder = new StringDecoder('utf8');
+  let body = '';
+  let bytes = 0;
+  // Keep the socket writable for a 413 even when the body is still arriving.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes > maxBytes) {
+      req.pause();
+      throw new RequestBodyTooLargeError();
+    }
+    body += decoder.write(buffer);
+  }
+  return body + decoder.end();
+}
 
 /**
  * The body format `config.http.requestParser.mediaTypes` assigns to a media
@@ -31,7 +77,7 @@ const bodyFormats = {
 function findBodyFormat(
   mediaType: string | null,
   mediaTypes: unknown,
-): (typeof bodyFormats)[RequestBodyFormat] | undefined {
+): RequestBodyFormat | undefined {
   if (!mediaType || typeof mediaTypes !== 'object' || mediaTypes === null) {
     return undefined;
   }
@@ -41,9 +87,7 @@ function findBodyFormat(
       format = value;
     }
   }
-  return typeof format === 'string' && Object.hasOwn(bodyFormats, format)
-    ? bodyFormats[format as RequestBodyFormat]
-    : undefined;
+  return format === 'json' || format === 'urlencoded' ? format : undefined;
 }
 
 /**
@@ -67,7 +111,7 @@ function asMediaType(
 }
 
 /**
- * Parses multipart / urlencoded / json request bodies (via formidable) into
+ * Parses multipart, urlencoded, octet-stream and JSON request bodies into
  * `req.body`. Size and count limits come from `config.http.requestParser`
  * (explicit per-mount params override them), and so do extra media types to
  * parse as JSON or urlencoded (`mediaTypes`). Spooled upload temp files are
@@ -93,76 +137,169 @@ class RequestParser extends AbstractMiddleware {
 
     const { requestParser } = this.app.getConfig('http') as typeof ThttpConfig;
     // Config defaults bound unauthenticated uploads; explicit per-mount params win.
-    const { mediaTypes, ...parserOptions } = {
+    const {
+      mediaTypes,
+      maxMultipartBodySize: configuredMultipartBodySize,
+      maxMultipartHeaderSize,
+      ...parserOptions
+    } = {
       ...requestParser,
       ...this.params,
-    } as typeof requestParser & { mediaTypes?: unknown };
+    };
     const mediaType = normalizeContentType(req.headers?.['content-type']);
     const mapped = findBodyFormat(mediaType, mediaTypes);
+    const isJson =
+      mapped === 'json' ||
+      (!mapped &&
+        (mediaType === 'application/json' || mediaType?.endsWith('+json')));
     const isMultipart =
       !mapped &&
       (mediaType === 'multipart/form-data' ||
         mediaType === 'multipart/related');
     const isOctetStream = !mapped && mediaType === 'application/octet-stream';
+
+    // Formidable 3.5.4 converts each JSON chunk with String(chunk), which can
+    // corrupt valid UTF-8 split between chunks. Decode the bounded request as
+    // a stream and parse it once for built-in and mapped JSON media types.
+    if (isJson) {
+      const contentLengthHeader = req.headers?.['content-length'];
+      const declaredLength = Number(contentLengthHeader);
+      const hasNoBody =
+        (contentLengthHeader !== undefined &&
+          Number.isFinite(declaredLength) &&
+          declaredLength === 0) ||
+        (contentLengthHeader === undefined &&
+          req.headers?.['transfer-encoding'] === undefined);
+      if (hasNoBody) {
+        req.body = { ...(req.body || {}) };
+        return next();
+      }
+
+      const maxJsonBodySize =
+        typeof parserOptions.maxFieldsSize === 'number'
+          ? parserOptions.maxFieldsSize
+          : defaultJsonBodySize;
+      if (Number.isFinite(declaredLength) && declaredLength > maxJsonBodySize) {
+        this.logger?.error(
+          `Request body ${declaredLength}B exceeds maxFieldsSize ${maxJsonBodySize}B`,
+        );
+        res.setHeader('Connection', 'close');
+        return next(this.#entityTooLarge(req));
+      }
+      let fields: Record<string, unknown>;
+      try {
+        const body = await readJsonBody(req, maxJsonBodySize);
+        fields = JSON.parse(body);
+      } catch (err) {
+        // Do not include parser errors in logs: JSON error messages can quote
+        // attacker-controlled request text.
+        this.logger?.error('Parsing failed');
+        if (err instanceof RequestBodyTooLargeError) {
+          res.setHeader('Connection', 'close');
+          return next(this.#entityTooLarge(req));
+        }
+        return next(this.#malformedBody(req));
+      }
+      req.body = { ...(req.body || {}), ...fields };
+      this.logger?.verbose(`Parsing json request DONE ${Date.now() - time}ms`);
+      return next();
+    }
+
     // Formidable's default plugins inspect the entire header. Select one for
     // known media types so parameter text cannot switch the parser.
     const plugin = mapped
-      ? asMediaType(mapped.plugin, mapped.mediaType)
+      ? asMediaType(querystring, 'application/x-www-form-urlencoded')
       : isMultipart
         ? multipart
-        : mediaType === 'application/json' || mediaType?.endsWith('+json')
-          ? json
-          : mediaType === 'application/x-www-form-urlencoded'
-            ? querystring
-            : isOctetStream
-              ? octetstream
-              : undefined;
+        : mediaType === 'application/x-www-form-urlencoded'
+          ? querystring
+          : isOctetStream
+            ? octetstream
+            : undefined;
     const form = formidable({
       ...parserOptions,
       ...(plugin ? { enabledPlugins: [plugin] } : {}),
     });
 
-    // JSON/urlencoded parsing buffers the body, bounded by maxFieldsSize, and
-    // unknown media types retain the v5 fallback. Multipart uses Formidable's
-    // file limits. An octet-stream body is one file, but Formidable checks
-    // those limits only on multipart parts, so it is bounded here by them.
-    const { maxFileSize, maxTotalFileSize } = (
+    // Unknown media types retain the v5 fallback. An octet-stream body is one
+    // file, but Formidable checks file limits only on multipart parts.
+    const {
+      maxFileSize,
+      maxTotalFileSize,
+      maxFieldsSize,
+      maxFiles,
+      maxFields,
+    } = (
       form as unknown as {
-        options: { maxFileSize: number; maxTotalFileSize: number };
+        options: {
+          maxFileSize: number;
+          maxTotalFileSize: number;
+          maxFieldsSize: number;
+          maxFiles: number;
+          maxFields: number;
+        };
       }
     ).options;
-    const limitName = isOctetStream ? 'maxFileSize' : 'maxFieldsSize';
-    const maxBodySize = isOctetStream
-      ? Math.min(maxFileSize, maxTotalFileSize)
-      : typeof parserOptions.maxFieldsSize === 'number'
-        ? parserOptions.maxFieldsSize
-        : 2 * 1024 * 1024;
+    const limitName = isMultipart
+      ? 'maxMultipartBodySize'
+      : isOctetStream
+        ? 'maxFileSize'
+        : 'maxFieldsSize';
+    const multipartOverhead = Math.min(
+      maxMultipartOverhead,
+      Math.max(0, maxFiles + maxFields) * multipartPartOverhead,
+    );
+    const derivedMultipartBodySize =
+      Math.max(0, maxTotalFileSize) +
+      Math.max(0, maxFieldsSize) +
+      multipartOverhead;
+    const maxBodySize = isMultipart
+      ? typeof configuredMultipartBodySize === 'number' &&
+        Number.isFinite(configuredMultipartBodySize) &&
+        configuredMultipartBodySize >= 0
+        ? configuredMultipartBodySize
+        : derivedMultipartBodySize
+      : isOctetStream
+        ? Math.min(maxFileSize, maxTotalFileSize)
+        : typeof parserOptions.maxFieldsSize === 'number'
+          ? parserOptions.maxFieldsSize
+          : defaultJsonBodySize;
     let bodyTooLarge = false;
-    if (!isMultipart) {
-      const declaredLength = Number(req.headers?.['content-length']);
-      if (Number.isFinite(declaredLength) && declaredLength > maxBodySize) {
-        this.logger?.error(
-          `Request body ${declaredLength}B exceeds ${limitName} ${maxBodySize}B`,
-        );
-        // Close after the 413 instead of draining the unread body.
-        res.setHeader('Connection', 'close');
-        return next(this.#entityTooLarge(req));
-      }
+    const declaredLength = Number(req.headers?.['content-length']);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBodySize) {
+      this.logger?.error(
+        `Request body ${declaredLength}B exceeds ${limitName} ${maxBodySize}B`,
+      );
+      // Close after the 413 instead of draining the unread body.
+      res.setHeader('Connection', 'close');
+      return next(this.#entityTooLarge(req));
     }
-    // Also guard chunked bodies. Multipart enforces its own file limits. Pausing (not destroying) the request keeps the socket writable,
-    // so the client receives the 413; its `Connection: close` then ends the
-    // connection.
+    // Also guard chunked bodies. Pausing (not destroying) the request keeps
+    // the socket writable so the client receives 413 and the connection closes.
     let rejectOversized: (reason: Error) => void = () => {};
     const oversized = new Promise<never>((_resolve, reject) => {
       rejectOversized = reject;
     });
+    const rejectLargeBody = () => {
+      if (bodyTooLarge) {
+        return;
+      }
+      bodyTooLarge = true;
+      req.pause();
+      rejectOversized(new RequestBodyTooLargeError());
+    };
     form.on('progress', (bytesReceived: number) => {
-      if (!bodyTooLarge && !isMultipart && bytesReceived > maxBodySize) {
-        bodyTooLarge = true;
-        req.pause();
-        rejectOversized(new Error(`Request body exceeds ${limitName}`));
+      if (bytesReceived > maxBodySize) {
+        rejectLargeBody();
       }
     });
+    limitPartHeaders(
+      form,
+      Number.isFinite(maxMultipartHeaderSize) && maxMultipartHeaderSize >= 0
+        ? maxMultipartHeaderSize
+        : 16 * 1024,
+      rejectLargeBody,
+    );
 
     // Track every temp file formidable opens (via fileBegin, so a file that
     // later errors mid-write is tracked too) and unlink them once the response
@@ -205,9 +342,10 @@ class RequestParser extends AbstractMiddleware {
         throw new Error(`Request body exceeds ${limitName}`);
       }
     } catch (err) {
-      this.logger?.error(`Parsing failed ${err}`);
+      // Formidable errors may include client-controlled parser text.
+      this.logger?.error('Parsing failed');
       // formidable tags limit-exceeded errors (file/field size, file/field
-      // count) with httpCode 413; our own JSON/urlencoded body-size guard sets
+      // count) with httpCode 413; our own body and header size guards set
       // `bodyTooLarge`. Everything else (bad content type / length) stays a 400.
       if (bodyTooLarge || (err as { httpCode?: number })?.httpCode === 413) {
         if (bodyTooLarge) {
@@ -216,16 +354,7 @@ class RequestParser extends AbstractMiddleware {
         }
         return next(this.#entityTooLarge(req));
       }
-      return next(
-        new HttpError(400, {
-          code: FRAMEWORK_ERROR_CODES.malformedBody,
-          message: this.translate(
-            req,
-            'middleware.requestParser.parseError',
-            `Error to parse your request. You provided invalid content type or content-length. Please check your request headers and content type.`,
-          ),
-        }),
-      );
+      return next(this.#malformedBody(req));
     }
     this.logger?.verbose(
       `Parsing multipart/formdata request DONE ${Date.now() - time}ms`,
@@ -272,6 +401,17 @@ class RequestParser extends AbstractMiddleware {
         req,
         'middleware.requestParser.entityTooLarge',
         'Request entity too large. Your upload exceeds the allowed size or count limits.',
+      ),
+    });
+  }
+
+  #malformedBody(req: FrameworkRequest) {
+    return new HttpError(400, {
+      code: FRAMEWORK_ERROR_CODES.malformedBody,
+      message: this.translate(
+        req,
+        'middleware.requestParser.parseError',
+        `Error to parse your request. You provided invalid content type or content-length. Please check your request headers and content type.`,
       ),
     });
   }
