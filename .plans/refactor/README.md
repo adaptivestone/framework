@@ -48,7 +48,9 @@ v5.2.x · 5.3.0–5.3.3 · 5.4.0 ─→ shipped
 5.7.3 (shipped) ────→ zod issues get i18n params + yup OpenAPI bounds
                       + CLI stop handlers from the Cli constructor
                       + a middleware rejecting without a reason stops the request
-5.7.4 (prepared) ───→ the runCluster primary exits under pm2 fork mode
+5.7.4 (shipped) ────→ the runCluster primary exits under pm2 fork mode
+5.7.5 (prepared) ───→ credential revocation, Role validation and safer logs
+                      + multipart limits, JSON decoding and token indexes
 
 Blocking: docs-sweep re-sweep ✅ done → llm-skills generator now unblocked
           P1q is active: phases 0–2 shipped in 5.7.0; Phase 3 (OpenAPI) is next, as 5.8
@@ -79,8 +81,9 @@ flowchart LR
     Responses --> Patch571["✅ 5.7.1 shipped: no hash at start + own File type"]
     Patch571 --> Patch572["✅ 5.7.2 shipped: CLI signals + Mongo options"]
     Patch572 --> Patch573["✅ 5.7.3 shipped: zod params + yup bounds + CLI signals"]
-    Patch573 --> Patch574["✅ 5.7.4 prepared: cluster primary exits under pm2"]
-    Patch574 --> OpenAPI["⏸ 5.8 OpenAPI response contracts"]
+    Patch573 --> Patch574["✅ 5.7.4: cluster primary exits under pm2"]
+    Patch574 --> Patch575["✅ 5.7.5 prepared: credentials, roles, logs and request bodies"]
+    Patch575 --> OpenAPI["⏸ 5.8 OpenAPI response contracts"]
 
     BunRelease["Bun stable release with fix"] --> BunSupport["✅ Bun support — shipped 5.4.0"]
 
@@ -162,7 +165,8 @@ repository; Markdown remains the reviewed source of truth.
 
 | File                                                                         | Ref          | Summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [release-5.7.4](done/release-5.7.4.md)                                       | Release      | Prepared 2026-12-06: version 5.7.4 (the `runCluster` primary closes its own IPC channel once its workers stop, so under pm2 fork mode it exits with its own code instead of being killed at the timeout). All gates pass.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| [release-5.7.5](done/release-5.7.5.md)                                       | Release      | Prepared 2026-12-15. Credential revocation, shorter recovery links, token indexes, Role validation, log masking, multipart limits and UTF-8 decoding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| [release-5.7.4](done/release-5.7.4.md)                                       | Release      | Released 2026-12-06: version 5.7.4 (the `runCluster` primary closes its own IPC channel once its workers stop, so under pm2 fork mode it exits with its own code instead of being killed at the timeout). All gates pass.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | [release-5.7.3](done/release-5.7.3.md)                                       | Release      | Published to npm and GitHub 2026-12-06: version 5.7.3 (zod issues get yup-compatible i18n `params`; the yup OpenAPI export keeps bounds, `format` and `pattern`; the CLI installs its SIGTERM/SIGINT handlers in the `Cli` constructor; a middleware rejecting without a reason stops the request). All gates pass.                                                                                                                                                                                                                                                                                                                                                                        |
 | [release-5.7.2](done/release-5.7.2.md)                                       | Release      | Published to npm and GitHub 2026-11-29: version 5.7.2 (the CLI stops on SIGTERM/SIGINT with per-command `stopGracePeriodMs`; a CLI startup failure is logged once; `config/mongo` `options` + `cliOptions`; yup keys named like `Object.prototype` members no longer answer 500), rate-limiter-flexible 11.6.2. All gates and CI pass.                                                                                                                                                                                                                                                                                                                                                     |
 | [cli-lifecycle](done/cli-lifecycle.md)                                       | 5.7.2        | Implemented 2026-11-29, ships in 5.7.2: the standalone CLI handles SIGTERM/SIGINT (`this.signal`, per-command `stopGracePeriodMs`, exit 143/130, an app's own listener takes over); a startup failure is logged once and `Cli.run()` resolves `false`; `config/mongo` `options` + `cliOptions`. No startup hook (not needed).                                                                                                                                                                                                                                                                                                                                                              |
@@ -302,7 +306,13 @@ long-TTL memory cache, streamed 413, pagination overflow, CORS `Vary`,
 requires oxc-parser ^0.152.0. Email case-folding stays queued
 ([email-normalization](queued/email-normalization.md)).
 
-## 5.7.4 — prepared 2026-12-06
+## 5.7.5 — prepared 2026-12-15
+
+See [release preparation](done/release-5.7.5.md) and the upgrade notes in
+`README.md` for credential changes, token indexes, role configuration,
+logging and request size limits. Publishing and tagging are pending.
+
+## 5.7.4 — released 2026-12-06
 
 Patch requested for an app that runs `runCluster` under pm2 in fork mode. See [release preparation](done/release-5.7.4.md) and `CHANGELOG.md`: the primary closes its own IPC channel on the turn after its workers are gone, as the worker path in `server.ts` already did, so a process manager's `message` listener no longer keeps it alive until it is killed.
 

@@ -5,6 +5,14 @@ import { ForbiddenError, UnauthorizedError } from '../httpErrors.ts';
 import AbstractMiddleware from './AbstractMiddleware.ts';
 import type { GetUserByTokenAppInfo } from './GetUserByToken.ts';
 
+/** @internal Role configuration is checked at registration and on direct use. */
+export function isRoleList(roles: unknown): roles is string[] {
+  return (
+    Array.isArray(roles) &&
+    roles.every((role) => typeof role === 'string' && role.trim().length > 0)
+  );
+}
+
 class RoleMiddleware extends AbstractMiddleware {
   static get description() {
     return 'Check user role (user.roles property). If the user has no role then stop request and return error. OR logic (any role will pass user)';
@@ -33,17 +41,15 @@ class RoleMiddleware extends AbstractMiddleware {
       });
     }
 
-    // Guard against `Role` being mounted without a `roles` param: treat a
-    // missing list as "no role grants access" (fail closed) instead of throwing.
-    const allowedRoles = (this.params?.roles as Array<string>) ?? [];
-    let hasRole = false;
-    user.roles?.forEach((role: string) => {
-      if (allowedRoles.includes(role)) {
-        hasRole = true;
-      }
-    });
-
-    if (!hasRole) {
+    // A direct call or a mutated config can bypass the registration check.
+    const roles =
+      this.params && Object.hasOwn(this.params, 'roles')
+        ? this.params.roles
+        : undefined;
+    if (
+      !isRoleList(roles) ||
+      !user.roles?.some((role: string) => roles.includes(role))
+    ) {
       throw new ForbiddenError({
         code: 'NO_ACCESS',
         i18nKey: 'middleware.role.noAccess',

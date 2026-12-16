@@ -35,5 +35,22 @@ export default {
   // transport, at any depth and in any letter case. Message text is never
   // rewritten, so pass sensitive values as fields. Your own array replaces
   // this one; keep these names and add yours. `[]` turns redaction off.
-  redact: ['authorization', 'cookie', 'password', 'secret', 'token'],
+  redact: [
+    'authorization',
+    'cookie',
+    'set-cookie',
+    'x-health-token',
+    'password',
+    'secret',
+    'saltSecret',
+    'token',
+    'sessionToken',
+    'sessionTokens',
+    'passwordRecoveryToken',
+    'passwordRecoveryTokens',
+    'password_recovery_token',
+    'verificationToken',
+    'verificationTokens',
+    'verification_token',
+  ],
 } as TLogConfig;

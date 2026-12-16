@@ -87,9 +87,11 @@ it('bridges an Auth override that passes a copied request and returns res', asyn
   const auth = new AppAuth(app, '');
   const written = await dispatch('POST', auth.postLogin.bind(auth));
   assert.deepStrictEqual(written, [
-    HttpResponse.json(200, {
-      data: { token: 'session', user: { email: 'person@example.com' } },
-    }),
+    HttpResponse.json(
+      200,
+      { data: { token: 'session', user: { email: 'person@example.com' } } },
+      { headers: { 'Cache-Control': 'no-store' } },
+    ),
   ]);
 });
 

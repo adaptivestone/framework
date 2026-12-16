@@ -71,6 +71,60 @@ To add the framework to an existing project instead:
 npm install @adaptivestone/framework
 ```
 
+## Upgrade notes (5.7.5)
+
+- Saving an existing `User` with a new email address clears verification,
+  signed-in sessions and pending email links. A password change ends prior
+  sessions and cancels outstanding recovery links. This includes changes
+  through `createuser --update`. Allow users to verify their new address.
+  Use document `save()` for credential changes. Mongoose query updates
+  such as `updateOne()` skip the password hashing and revocation hooks.
+- New password reset links expire after 30 minutes. To change this, set
+  `auth.passwordRecoveryTtlMinutes` to a positive integer. Existing links
+  retain their stored expiration. The verification link lifetime is unchanged.
+- The default JSON representation of a hydrated `User` omits password and
+  token fields. Use an explicit list of fields when returning user data,
+  especially with `lean()`, `toObject()` or a custom JSON transform.
+  A failing `transformResponse` sends the original response.
+- For large collections, plan the build of two ordinary indexes on
+  `verificationTokens.token` and `passwordRecoveryTokens.token`. If automatic
+  index creation is off, add them through your regular migration process.
+- Pass an array of non-empty strings to `Role`, for example
+  `[Role, { roles: ['editor'] }]`. Check values loaded from the environment
+  before registering a route.
+- The multipart body limit includes boundaries and part headers. The default
+  is 53 MiB, derived from the total file and field byte limits plus 4 KiB per
+  allowed part (up to 1 MiB of extra space). Use
+  `http.requestParser.maxMultipartBodySize` to set a different byte limit.
+  Header names and values are limited to 16 KiB per part by default
+  (`http.requestParser.maxMultipartHeaderSize`). Individual file, field and
+  count limits still apply.
+- Access logs now record the method on arrival and the route template on
+  completion. Requests without a matched route are labelled `unmatched`.
+  If you replace `config/log.ts`, include the updated default `redact` keys
+  in your own list. Keep credentials out of message strings and error text.
+- Projects using the optional test database helper can upgrade to
+  `mongodb-memory-server` 12. Version 11 remains supported.
+
+### Deployment checks
+
+Set `ipDetector.trustedProxy` to the addresses or CIDRs of the proxies you
+control. Use an empty list for direct connections. The default includes
+private networks. Restrict access to the app port and have the ingress set
+the forwarding chain from trusted connection information.
+
+The default login limit includes IP and route. For a separate account budget,
+mount a second limiter on the login route with a distinct `limiterOptions.keyPrefix`
+and `consumeKeyComponents` set to
+`{ ip: false, route: true, user: false, request: ['email'] }`.
+Adding email to the IP key counts each IP and email combination separately.
+MongoDB and Redis use per-process memory limits while their stores are
+unavailable. A remaining store error allows the request through. Enforce
+any required hard cap at the ingress as well.
+
+Limit concurrent uploads and request sizes at the ingress. The 5.x global
+parser processes uploads before route middleware runs.
+
 ## Upgrade notes (5.7.2)
 
 See the [5.7.2 release notes](CHANGELOG.md). Check these when you upgrade:

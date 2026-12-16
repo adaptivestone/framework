@@ -58,6 +58,7 @@ type RawDocumentOf<T> =
     ? Raw
     : never;
 type UserSchemaRawDocument = RawDocumentOf<UserModelLite>;
+
 export type UserAuthField =
   | 'email'
   | 'password'
@@ -131,6 +132,38 @@ const clearHydratedArray = <T extends object>(
   path: ArrayPath<T>,
 ) => Object.assign(document, { [path]: [] });
 
+// A token helper may be saving a pending credential change. Only the hash
+// it just generated may survive that same save's revocation.
+const issuing = new WeakMap<object, string>();
+async function saveWithNewToken(
+  user: UserAuthInstance &
+    Partial<Pick<UserSchemaDocument, '$where' | 'isModified' | 'isSelected'>>,
+  hash: string,
+) {
+  // Session and email tokens must still belong to the credentials we read.
+  // Changing a credential in this very save is safe: the hook revokes the old set.
+  const previousWhere = user.$where;
+  if (user.isModified) {
+    for (const field of ['password', 'email'] as const) {
+      if (
+        !user.isModified(field) &&
+        (user.isSelected?.(field) ?? user[field] !== undefined)
+      ) {
+        user.$where = { ...user.$where, [field]: user[field] ?? null };
+      }
+    }
+  }
+  issuing.set(user, hash);
+  try {
+    await user.save();
+  } finally {
+    issuing.delete(user);
+    if (user.isModified) {
+      user.$where = previousWhere;
+    }
+  }
+}
+
 /**
  * Augmentation point so `req.appInfo.user` follows a project's OWN `User` model
  * when it replaces the framework's. `node src/cli.ts generatetypes` emits this
@@ -191,11 +224,50 @@ export type AppUser = AppModels extends { User: infer U }
  */
 class User extends BaseModel {
   static initHooks(schema: Schema) {
+    // Only affect JSON output. Preserve the document, toObject(), and an
+    // application's explicit serialization policy on a replacement schema.
+    const json = schema.get('toJSON');
+    if (json?.transform === undefined) {
+      schema.set('toJSON', {
+        ...json,
+        transform(_doc, value) {
+          const {
+            password,
+            sessionTokens,
+            verificationTokens,
+            passwordRecoveryTokens,
+            ...fields
+          } = value;
+          return fields;
+        },
+      });
+    }
     schema.pre(
       'save',
       async function userPreSaveHook(this: InstanceType<UserModelLite>) {
+        const emailChanged = this.isModified('email');
+        const passwordChanged = this.isModified('password');
+        if (!this.isNew && (emailChanged || passwordChanged)) {
+          if (emailChanged) {
+            this.isVerified = false;
+          }
+          // Force a versioned replacement even for arrays that were empty
+          // when read. A concurrent link or session must not survive a reset.
+          const fresh = issuing.get(this);
+          for (const path of [
+            'sessionTokens',
+            'verificationTokens',
+            'passwordRecoveryTokens',
+          ] as const) {
+            this.set(
+              path,
+              fresh ? (this[path]?.filter((t) => t.token === fresh) ?? []) : [],
+            );
+            this.markModified(path);
+          }
+        }
         if (
-          this.isModified('password') &&
+          passwordChanged &&
           typeof this.password === 'string' &&
           this.password.length > 0
         ) {
@@ -204,6 +276,8 @@ class User extends BaseModel {
       },
     );
     schema.index({ 'sessionTokens.token': 1 });
+    schema.index({ 'verificationTokens.token': 1 });
+    schema.index({ 'passwordRecoveryTokens.token': 1 });
   }
 
   static get modelSchema() {
@@ -448,16 +522,10 @@ class User extends BaseModel {
         );
         // Append only: an atomic `$push` cannot overwrite a concurrent login
         // or logout, while reassigning the array would rewrite it wholesale.
-        this.sessionTokens.push({ token: hashToken(token), valid: timestamp });
-        // Never issue a session for a password that changed after this
-        // document was read (e.g. a reset racing a login). Skipped when the
-        // caller is setting a new password on this document now.
-        const previousWhere = this.$where;
-        if (typeof this.password === 'string' && !this.isModified('password')) {
-          this.$where = { ...previousWhere, password: this.password };
-        }
+        const hash = hashToken(token);
+        this.sessionTokens.push({ token: hash, valid: timestamp });
         try {
-          await this.save();
+          await saveWithNewToken(this, hash);
         } catch (err) {
           // No match: the password changed meanwhile. Answer exactly like a
           // wrong password, so the race reveals nothing.
@@ -471,8 +539,6 @@ class User extends BaseModel {
             });
           }
           throw err;
-        } finally {
-          this.$where = previousWhere;
         }
         if (hasExpired) {
           // Prune separately: `$push` and `$pull` can't share one update.
@@ -608,37 +674,52 @@ export const userHelpers = {
       throw new Error('Email is required');
     }
     const token = createRandomToken();
+    const hash = hashToken(token);
     clearHydratedArray(userMongoose, 'verificationTokens');
     userMongoose.verificationTokens.push({
       until: date,
-      token: hashToken(token),
+      token: hash,
     });
-    await userMongoose.save();
+    await saveWithNewToken(userMongoose, hash);
     // Raw token goes into the email link; only its hash is persisted.
     return { token, until: date.getTime() };
   },
   /**
-   * Get user by id
-   * @param {string}
-   * @returns {Promise<InstanceType<UserModelLite> | false>}
+   * Generate and persist a single-use password recovery link token.
    */
   generateUserPasswordRecoveryToken:
     async function generateUserPasswordRecoveryToken(
       userMongoose: UserAuthInstance,
     ) {
-      const date = new Date();
-      date.setDate(date.getDate() + 14);
       if (!userMongoose.email) {
         throw new Error('Email is required');
       }
+      const { passwordRecoveryTtlMinutes: minutes = 30 } =
+        appInstance.getConfig('auth');
+      if (
+        typeof minutes !== 'number' ||
+        !Number.isSafeInteger(minutes) ||
+        minutes <= 0
+      ) {
+        throw new Error(
+          'auth.passwordRecoveryTtlMinutes must be a positive integer',
+        );
+      }
+      const date = new Date(Date.now() + minutes * 60_000);
+      if (!Number.isFinite(date.getTime())) {
+        throw new Error(
+          'auth.passwordRecoveryTtlMinutes exceeds the supported date range',
+        );
+      }
       const token = createRandomToken();
 
+      const hash = hashToken(token);
       clearHydratedArray(userMongoose, 'passwordRecoveryTokens');
       userMongoose.passwordRecoveryTokens.push({
         until: date,
-        token: hashToken(token),
+        token: hash,
       });
-      await userMongoose.save();
+      await saveWithNewToken(userMongoose, hash);
       // Raw token goes into the recovery email link; only its hash is persisted.
       return { token, until: date.getTime() };
     },

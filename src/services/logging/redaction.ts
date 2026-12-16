@@ -46,6 +46,7 @@ export function redactValue(
  */
 export const createRedactFormat = (keys: readonly string[]) => {
   const keySet = new Set(keys.map((key) => key.toLowerCase()));
+  const splat = Symbol.for('splat');
   return winston.format((info) => {
     for (const key of Object.keys(info)) {
       if (key === 'level' || key === 'message') {
@@ -54,6 +55,10 @@ export const createRedactFormat = (keys: readonly string[]) => {
       info[key] = keySet.has(key.toLowerCase())
         ? REDACTED
         : redactValue(info[key], keySet);
+    }
+    // Winston also hands transports the original metadata arguments here.
+    if (Array.isArray(info[splat])) {
+      info[splat] = redactValue(info[splat], keySet);
     }
     return info;
   })();

@@ -46,10 +46,12 @@ const waitFor = async (pred: () => boolean, timeoutMs = 2000) => {
 // error path needs while delegating `once` to the real response so the
 // temp-file cleanup (registered on 'finish'/'close') actually runs.
 const postToParser = ({
+  chunked = false,
   body,
   contentType,
   params,
 }: {
+  chunked?: boolean;
   body: string;
   contentType: string;
   params?: Record<string, unknown>;
@@ -103,6 +105,26 @@ const postToParser = ({
     server.listen(null, async () => {
       const address = server.address();
       const port = typeof address === 'string' ? 0 : address?.port;
+      if (chunked) {
+        const clientReq = request(
+          {
+            port,
+            method: 'POST',
+            headers: {
+              'Content-Type': contentType,
+              'Transfer-Encoding': 'chunked',
+            },
+          },
+          (res) => {
+            res.resume();
+            res.once('end', () => server.close(() => resolve(result)));
+          },
+        );
+        clientReq.on('error', () => server.close(() => resolve(result)));
+        clientReq.write(body.slice(0, 256));
+        clientReq.end(body.slice(256));
+        return;
+      }
       await fetch(`http://localhost:${port}/`, {
         method: 'POST',
         headers: {
@@ -435,6 +457,25 @@ const makeRequest = ({
   return req;
 };
 
+const makeChunkedRequest = ({
+  chunks,
+  contentType,
+}: {
+  chunks: Buffer[];
+  contentType: string;
+}) => {
+  const req = Readable.from(chunks) as unknown as FrameworkRequest;
+  (req as unknown as { headers: Record<string, string> }).headers = {
+    'content-type': contentType,
+    'content-length': String(
+      chunks.reduce((total, chunk) => total + chunk.length, 0),
+    ),
+  };
+  req.appInfo = { app: appInstance, request: {}, query: {}, params: {} };
+  req.body = {};
+  return req;
+};
+
 const runParser = async (
   req: FrameworkRequest,
   params?: Record<string, unknown>,
@@ -623,6 +664,61 @@ describe('request parser media-type isolation', () => {
     });
   });
 
+  it('decodes every UTF-8 split point for built-in and mapped JSON', async () => {
+    const message = { text: 'Привет, мир! 🌍' };
+    const json = Buffer.from(JSON.stringify(message));
+    for (const contentType of [
+      'application/json',
+      'application/vnd.example+json',
+      'application/csp-report',
+    ]) {
+      for (let i = 1; i < json.length; i++) {
+        const chunks = [json.subarray(0, i), json.subarray(i)];
+        const req = makeChunkedRequest({ chunks, contentType });
+        const result = await runParser(req);
+        assert.strictEqual(result.status, 0, contentType);
+        assert.deepStrictEqual(req.body, message, contentType);
+      }
+    }
+  });
+
+  it('keeps rejected JSON out of parser logs and the error response', async () => {
+    const req = makeRequest({
+      body: 'PRIVATE_JSON_MARKER',
+      contentType: 'application/json',
+    });
+    const lines: unknown[] = [];
+    const parser = new RequestParser(appInstance);
+    const log = (...args: unknown[]) => {
+      lines.push(args);
+    };
+    Object.defineProperty(parser, 'logger', {
+      value: { error: log, verbose: log },
+    });
+    let failure: unknown;
+    await parser.middleware(req, {} as Response, (error?: unknown) => {
+      failure = error;
+    });
+    assert.ok(failure instanceof HttpError);
+    assert.strictEqual(failure.status, 400);
+    assert.match(JSON.stringify(lines), /Parsing failed/);
+    assert.doesNotMatch(
+      JSON.stringify([lines, failure.message]),
+      /PRIVATE_JSON_MARKER/,
+    );
+  });
+
+  it('keeps an empty zero-length JSON request successful without transfer encoding', async () => {
+    const req = makeRequest({
+      body: '',
+      contentType: 'application/json',
+      contentLength: '0',
+    });
+    const result = await runParser(req);
+    assert.strictEqual(result.status, 0);
+    assert.deepStrictEqual(req.body, {});
+  });
+
   it('bounds mapped JSON with maxFieldsSize', async () => {
     const result = await postToParser({
       body: JSON.stringify({ value: 'x'.repeat(100) }),
@@ -648,6 +744,43 @@ describe('request parser media-type isolation', () => {
     }
   });
 
+  it('limits header bytes across chunks and duplicate headers, separately per part', async () => {
+    const field = 'Content-Disposition: form-data; name="a"';
+    const part = `--${boundary}\r\n${field}\r\n\r\ntext\r\n`;
+    const end = `--${boundary}--\r\n`;
+    const maxMultipartHeaderSize = Buffer.byteLength(field.replace(': ', ''));
+    const accepted = await postToParser({
+      body: part + part + end,
+      contentType: multipartCT,
+      params: { maxMultipartHeaderSize },
+    });
+    assert.strictEqual(accepted.status, 200);
+    assert.deepStrictEqual(accepted.body.a, ['text', 'text']);
+
+    const req = makeChunkedRequest({
+      contentType: multipartCT,
+      chunks: [
+        Buffer.from(`--${boundary}\r\nX: a\r\nX: b\r\n${field.slice(0, -3)}`),
+        Buffer.from(`${field.slice(-3)}\r\n\r\ntext\r\n${end}`),
+      ],
+    });
+    const result = await runParser(req, { maxMultipartHeaderSize });
+    assert.strictEqual(result.status, 413);
+    assert.deepStrictEqual(req.body, {});
+  });
+
+  it('rejects a single oversized part header under the default total budget', async () => {
+    const { status } = await postToParser({
+      chunked: true,
+      body: multipartBody.replace(
+        'name="title"',
+        `name="${'x'.repeat(16 * 1024)}"`,
+      ),
+      contentType: multipartCT,
+    });
+    assert.strictEqual(status, 413);
+  });
+
   it('keeps multipart boundaries containing json on the multipart parser', async () => {
     const result = await postToParser({
       body: multipartBody.replaceAll(boundary, 'boundary-json'),
@@ -669,6 +802,58 @@ describe('request parser media-type isolation', () => {
     const result = await runParser(req, { maxFieldsSize: 32 });
     assert.strictEqual(result.status, 413);
     assert.deepStrictEqual(req.body, {});
+  });
+
+  it('derives the multipart budget from file, field and part limits', async () => {
+    const req = makeRequest({
+      body: multipartBody,
+      contentType: multipartCT,
+      contentLength: String(128 + 64 + 2 * 4096 + 1),
+    });
+    const result = await runParser(req, {
+      maxFiles: 1,
+      maxFields: 1,
+      maxTotalFileSize: 128,
+      maxFieldsSize: 64,
+    });
+    assert.strictEqual(result.status, 413);
+  });
+
+  it('bounds a multipart body by its configured declared total size', async () => {
+    const req = makeRequest({ body: multipartBody, contentType: multipartCT });
+    const result = await runParser(req, { maxMultipartBodySize: 32 });
+    assert.strictEqual(result.status, 413);
+  });
+
+  it('bounds streamed multipart framing and cleans up opened upload files', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'rp-multipart-body-413-'));
+    const fileBoundary = 'largebodyboundary';
+    const body =
+      `--${fileBoundary}\r\n` +
+      'Content-Disposition: form-data; name="upload"; filename="x.txt"\r\n' +
+      'Content-Type: text/plain\r\n\r\n' +
+      `${'x'.repeat(8192)}\r\n` +
+      `--${fileBoundary}--\r\n`;
+    try {
+      const { status } = await postToParser({
+        chunked: true,
+        body,
+        contentType: `multipart/form-data; boundary=${fileBoundary}`,
+        params: {
+          maxMultipartBodySize: 512,
+          maxFileSize: 16 * 1024,
+          maxTotalFileSize: 16 * 1024,
+          uploadDir: dir,
+        },
+      });
+      assert.strictEqual(status, 413);
+      // Allow a pending fileBegin/open to finish so the assertion also catches
+      // files that would otherwise appear just after the response cleanup.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.deepStrictEqual(readdirSync(dir), []);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('bounds a streamed octet-stream body even without a declared length', async () => {
