@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
-- **Automatic index build failures are reported through the application logger.** A conflicting index or a failed unique index build now logs an error with the model name and MongoDB's diagnostic. The API continues serving, and Mongoose's `autoIndex` setting is respected.
+- **Automatic index build failures are no longer silent.** Mongoose swallowed a failed index build (a conflicting index, or a unique index that meets duplicates). The framework now logs it at error level from the model's `index` event, once per failed build, with the model name and MongoDB's diagnostic; discriminators are reported under their own names. Startup does not wait for index builds and a failure stays non-fatal. With `autoIndex` off nothing is built, so nothing is reported.
 
 ## [5.7.5] - 2026-12-20
 

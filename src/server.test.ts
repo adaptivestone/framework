@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { afterEach, describe, it, mock } from 'node:test';
-import mongoose from 'mongoose';
+import mongoose, { type Schema } from 'mongoose';
 import Transport from 'winston-transport';
 import folderConfig from './folderConfig.ts';
 import {
@@ -447,27 +447,36 @@ describe('Server — model index initialization errors', () => {
     mock.restoreAll();
   });
 
-  const registerIndexModel = (
+  const uniqueName = (prefix: string) =>
+    `${prefix}${randomUUID().replaceAll('-', '')}`;
+
+  /** A 60-second TTL index on `indexedValue`. */
+  const ttlSchema = { indexedValue: { type: Date, expires: 60 } } as const;
+
+  /** Pre-create `indexedValue_1` with a different TTL, so a build conflicts. */
+  const seedConflictingIndex = async (collectionName: string) => {
+    const db = mongoose.connection.db;
+    assert.ok(db);
+    await db
+      .collection(collectionName)
+      .createIndex({ indexedValue: 1 }, { expireAfterSeconds: 120 });
+  };
+
+  const registerModel = (
     server: Server,
     modelName: string,
-    collectionName: string,
-    autoIndex: boolean,
+    ModelConstructor: typeof BaseModel,
   ) => {
-    const ModelConstructor = class extends BaseModel {
-      static get modelSchema() {
-        return { indexedValue: { type: Date, expires: 60 } } as const;
-      }
-
-      static get schemaOptions() {
-        return { collection: collectionName, autoIndex } as const;
-      }
-    };
     Object.defineProperty(ModelConstructor, 'name', { value: modelName });
     server.cache.modelConstructors.clear();
     server.cache.modelConstructors.set(modelName, ModelConstructor);
   };
 
-  it('logs one model-specific error when a declared index conflicts', async () => {
+  /**
+   * A fresh server whose real logger writes error-level records to `records`,
+   * plus the unhandled rejections seen meanwhile. Call `stop()` when done.
+   */
+  const captureErrors = async () => {
     const { server, errors } = await freshServer({});
     errors.mock.restore();
     const records: Record<string, unknown>[] = [];
@@ -480,35 +489,140 @@ describe('Server — model index initialization errors', () => {
     const capture = new CaptureTransport({ level: 'error' });
     server.app.logger.clear();
     server.app.logger.add(capture);
-    const modelName = `IndexConflict${randomUUID().replaceAll('-', '')}`;
-    const collectionName = `index_conflict_${randomUUID().replaceAll('-', '')}`;
     const unhandledRejections: unknown[] = [];
     const onUnhandledRejection = (reason: unknown) => {
       unhandledRejections.push(reason);
     };
     process.on('unhandledRejection', onUnhandledRejection);
+    const stop = () => {
+      server.app.logger.remove(capture);
+      process.off('unhandledRejection', onUnhandledRejection);
+    };
+    return { server, records, unhandledRejections, stop };
+  };
+
+  /** Wait for the first record, then a little longer to catch a second one. */
+  const settleRecords = async (records: unknown[]) => {
+    await settle(() => records.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  };
+
+  it('logs one model-specific error when a declared index conflicts', async () => {
+    const { server, records, unhandledRejections, stop } =
+      await captureErrors();
+    const modelName = uniqueName('IndexConflict');
+    const collectionName = uniqueName('index_conflict_');
 
     try {
-      const db = mongoose.connection.db;
-      assert.ok(db);
-      await db
-        .collection(collectionName)
-        .createIndex({ indexedValue: 1 }, { expireAfterSeconds: 120 });
-      registerIndexModel(server, modelName, collectionName, true);
+      await seedConflictingIndex(collectionName);
+      registerModel(
+        server,
+        modelName,
+        class extends BaseModel {
+          static get modelSchema() {
+            return ttlSchema;
+          }
+
+          static get schemaOptions() {
+            return { collection: collectionName, autoIndex: true } as const;
+          }
+        },
+      );
       await server.initAllModels();
-      await settle(() => records.length > 0);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await settleRecords(records);
 
       assert.equal(records.length, 1);
       assert.equal(records[0].level, 'error');
       assert.equal(records[0].code, 85);
-      assert.match(String(records[0].message), new RegExp(modelName));
+      assert.match(String(records[0].message), new RegExp(`'${modelName}'`));
       assert.match(String(records[0].message), /indexedValue/);
       assert.match(String(records[0].message), /expireAfterSeconds/);
       assert.deepStrictEqual(unhandledRejections, []);
     } finally {
-      server.app.logger.remove(capture);
-      process.off('unhandledRejection', onUnhandledRejection);
+      stop();
+      mongoose.deleteModel(modelName);
+      await mongoose.connection.db?.dropCollection(collectionName);
+    }
+  });
+
+  it("emits the schema 'init' event once per registered model", async () => {
+    const { server } = await freshServer({});
+    const modelName = uniqueName('IndexInitOnce');
+    const initializedModels: unknown[] = [];
+
+    try {
+      registerModel(
+        server,
+        modelName,
+        class extends BaseModel {
+          static get modelSchema() {
+            return { label: String } as const;
+          }
+
+          static override initHooks(schema: Schema) {
+            schema.on('init', (model: unknown) => {
+              initializedModels.push(model);
+            });
+          }
+        },
+      );
+      await server.initAllModels();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      assert.equal(initializedModels.length, 1);
+      assert.equal(initializedModels[0], mongoose.models[modelName]);
+    } finally {
+      mongoose.deleteModel(modelName);
+    }
+  });
+
+  it('logs one error under the discriminator name when its index conflicts', async () => {
+    const { server, records, unhandledRejections, stop } =
+      await captureErrors();
+    const modelName = uniqueName('IndexBase');
+    const discriminatorName = uniqueName('IndexChild');
+    const collectionName = uniqueName('index_discriminator_');
+
+    try {
+      await seedConflictingIndex(collectionName);
+      registerModel(
+        server,
+        modelName,
+        class extends BaseModel {
+          static get modelSchema() {
+            return { label: String } as const;
+          }
+
+          static get schemaOptions() {
+            return { collection: collectionName, autoIndex: true } as const;
+          }
+
+          static override initHooks(schema: Schema) {
+            schema.discriminator(
+              discriminatorName,
+              new mongoose.Schema(ttlSchema),
+            );
+          }
+        },
+      );
+      await server.initAllModels();
+      assert.ok(
+        mongoose.models[modelName]?.discriminators?.[discriminatorName],
+      );
+      await settleRecords(records);
+
+      assert.equal(records.length, 1);
+      assert.equal(records[0].level, 'error');
+      assert.match(
+        String(records[0].message),
+        new RegExp(`'${discriminatorName}'`),
+      );
+      assert.doesNotMatch(String(records[0].message), new RegExp(modelName));
+      assert.match(String(records[0].message), /indexedValue/);
+      assert.deepStrictEqual(unhandledRejections, []);
+    } finally {
+      stop();
+      mongoose.deleteModel(discriminatorName);
       mongoose.deleteModel(modelName);
       await mongoose.connection.db?.dropCollection(collectionName);
     }
@@ -516,19 +630,28 @@ describe('Server — model index initialization errors', () => {
 
   it('does not build or report indexes when autoIndex is off', async () => {
     const { server, errors } = await freshServer({});
-    const modelName = `IndexAutoIndexOff${randomUUID().replaceAll('-', '')}`;
-    const collectionName = `index_auto_off_${randomUUID().replaceAll('-', '')}`;
-    const db = mongoose.connection.db;
-    assert.ok(db);
-    await db
-      .collection(collectionName)
-      .createIndex({ indexedValue: 1 }, { expireAfterSeconds: 120 });
+    const modelName = uniqueName('IndexAutoIndexOff');
+    const collectionName = uniqueName('index_auto_off_');
 
     try {
-      registerIndexModel(server, modelName, collectionName, false);
+      await seedConflictingIndex(collectionName);
+      registerModel(
+        server,
+        modelName,
+        class extends BaseModel {
+          static get modelSchema() {
+            return ttlSchema;
+          }
+
+          static get schemaOptions() {
+            return { collection: collectionName, autoIndex: false } as const;
+          }
+        },
+      );
       await server.initAllModels();
       const model = mongoose.models[modelName];
       assert.ok(model);
+      // The documented wait for the (here skipped) index build.
       await model.init();
       assertCalledTimes(errors, 0);
     } finally {

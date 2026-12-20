@@ -468,6 +468,21 @@ class Server {
   }
 
   /**
+   * Log a failed index build of `model` once, at error level. Subscribes to the
+   * model's documented 'index' event; a successful build reports nothing.
+   */
+  #logIndexBuildErrors(modelName: string, model: NodeJS.EventEmitter) {
+    model.on('index', (error: unknown) => {
+      if (error) {
+        this.app.logger.error(
+          `Failed to build indexes for model '${modelName}'`,
+          error,
+        );
+      }
+    });
+  }
+
+  /**
    * Connect to mongoose if needed. A failure is logged here only with
    * `reportFailure`; it always rejects.
    */
@@ -634,14 +649,15 @@ class Server {
             model = legacyModel.mongooseModel as unknown as AppModel;
           }
           this.cache.models.set(modelName, model);
-          // Mongoose already starts init() on registration and honors autoIndex.
-          // Observe that promise without blocking startup on index builds.
-          model.init().catch((error) => {
-            this.app.logger.error(
-              `Failed to initialize model '${modelName}'`,
-              error,
-            );
-          });
+          // Mongoose builds the declared indexes on registration (autoIndex on)
+          // and swallows a failure; the model's 'index' event still carries it.
+          // Discriminators build their own indexes, so watch them too.
+          this.#logIndexBuildErrors(modelName, model);
+          for (const [name, discriminator] of Object.entries(
+            model.discriminators ?? {},
+          )) {
+            this.#logIndexBuildErrors(name, discriminator);
+          }
         } catch (e: unknown) {
           // Fail fast at boot: a broken model that's logged-and-skipped here
           // just becomes a confusing request-time crash when `getModel` returns
