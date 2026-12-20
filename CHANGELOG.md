@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
-## [5.7.5] - 2026-12-16
+## [5.7.5] - 2026-12-20
 
 ### Security
 
@@ -23,7 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
-- The lockfile now resolves Mongoose 9.13.6, rate-limiter-flexible 11.8.0, Sentry 11.27.0, i18next 27.2.13 and Biome 2.6.11. Code generation uses `oxc-parser` 0.163 in development. Application dependency ranges and optional peer requirements are unchanged.
+- The lockfile now resolves Mongoose 9.13.6, rate-limiter-flexible 11.8.0, Sentry 11.28.0, i18next 27.2.15, Biome 2.6.11, TypeScript 7.1.2 and `mongodb-memory-server` 12.1.0. Code generation uses `oxc-parser` 0.163 in development. Application dependency ranges and optional peer requirements are unchanged.
 - The test suite uses `mongodb-memory-server` 12 with a patched MongoDB driver. The optional test peer accepts both 11 and 12.
 
 ## [5.7.4] - 2026-12-06
