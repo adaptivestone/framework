@@ -40,12 +40,7 @@ interface AppCache {
 
 /** Models shipped by the framework and therefore available without codegen. */
 export type FrameworkModelName =
-  | 'KeyValue'
-  | 'Lock'
-  | 'Migration'
-  | 'Sequence'
-  | 'User'
-  | 'UserOld';
+  'KeyValue' | 'Lock' | 'Migration' | 'Sequence' | 'User' | 'UserOld';
 
 /**
  * Model type used when a model name is not statically known: a model resolved

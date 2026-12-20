@@ -64,6 +64,12 @@ Base commit 001061ae191ab5f6c0a1ba727c6eee11b81eb881 matched main and 5.7.4.
   creation and redemption, login response headers, role parameters,
   log masking, JSON split at every byte boundary and multipart limits.
 
+## Dependency refresh before publication
+
+The [dependency follow-up](dependencies-5.7.5.md) updates the lockfile,
+parser and formatter on top of the merged release PR. Use the final merge
+commit on main for the package and tag.
+
 ## Release and rollout
 
 1. Check the changelog date on publication day. The owner reviews the diff,

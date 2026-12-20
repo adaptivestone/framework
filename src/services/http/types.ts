@@ -124,8 +124,7 @@ type DefiniteSchema<S> = [S] extends [never]
       : S;
 
 type StaticSchemaSlots<M> =
-  | StaticSchemas<M>['request']
-  | StaticSchemas<M>['query'];
+  StaticSchemas<M>['request'] | StaticSchemas<M>['query'];
 
 /** Instance metadata is the deprecated runtime fallback only when neither
  * static slot contributes a schema. Reading its type never constructs it. */

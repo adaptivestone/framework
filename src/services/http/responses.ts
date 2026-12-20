@@ -42,9 +42,7 @@ export type ResponseHeaders = ReadonlyArray<
 
 /** Anything the Web `Headers` constructor accepts, including a descriptor's `headers`. */
 export type ResponseHeadersInit =
-  | Headers
-  | Record<string, string>
-  | ReadonlyArray<readonly [string, string]>;
+  Headers | Record<string, string> | ReadonlyArray<readonly [string, string]>;
 
 /** A byte source for `HttpResponse.stream`; a Node `Readable` is an async iterable too. */
 export type ByteStream = ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>;

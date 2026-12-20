@@ -310,7 +310,8 @@ requires oxc-parser ^0.152.0. Email case-folding stays queued
 
 See [release preparation](done/release-5.7.5.md) and the upgrade notes in
 `README.md` for credential changes, token indexes, role configuration,
-logging and request size limits. Publishing and tagging are pending.
+logging and request size limits. The [dependency refresh](done/dependencies-5.7.5.md)
+was updated on 2026-12-20. Publishing and tagging are pending.
 
 ## 5.7.4 — released 2026-12-06
 
