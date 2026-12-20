@@ -468,6 +468,21 @@ class Server {
   }
 
   /**
+   * Log a failed index build of `model` once, at error level. Subscribes to the
+   * model's documented 'index' event; a successful build reports nothing.
+   */
+  #logIndexBuildErrors(modelName: string, model: NodeJS.EventEmitter) {
+    model.on('index', (error: unknown) => {
+      if (error) {
+        this.app.logger.error(
+          `Failed to build indexes for model '${modelName}'`,
+          error,
+        );
+      }
+    });
+  }
+
+  /**
    * Connect to mongoose if needed. A failure is logged here only with
    * `reportFailure`; it always rejects.
    */
@@ -598,9 +613,12 @@ class Server {
       for (const [modelName, ModelConstructor] of this.cache
         .modelConstructors) {
         try {
+          let model: AppModel;
           if (ModelConstructor.prototype instanceof BaseModel) {
-            const model = (ModelConstructor as typeof BaseModel).initialize();
-            this.cache.models.set(modelName, model);
+            const initializedModel = (
+              ModelConstructor as typeof BaseModel
+            ).initialize();
+            model = initializedModel;
           } else if (isBaseModelSubclassShape(ModelConstructor)) {
             // BaseModel-shaped but not `instanceof` this copy's BaseModel →
             // duplicate framework install. Fail loudly instead of misrouting it
@@ -625,13 +643,20 @@ class Server {
                 `Model ${modelName} is old type model. Please update it to BaseModel`,
               );
             }
-            const model = new ModelConstructor(this.app) as AbstractModel;
+            const legacyModel = new ModelConstructor(this.app) as AbstractModel;
             // Legacy model shape, removed in v6: stored under the BaseModel
             // type — no structural overlap, hence the double cast.
-            this.cache.models.set(
-              modelName,
-              model.mongooseModel as unknown as AppModel,
-            );
+            model = legacyModel.mongooseModel as unknown as AppModel;
+          }
+          this.cache.models.set(modelName, model);
+          // Mongoose builds the declared indexes on registration (autoIndex on)
+          // and swallows a failure; the model's 'index' event still carries it.
+          // Discriminators build their own indexes, so watch them too.
+          this.#logIndexBuildErrors(modelName, model);
+          for (const [name, discriminator] of Object.entries(
+            model.discriminators ?? {},
+          )) {
+            this.#logIndexBuildErrors(name, discriminator);
           }
         } catch (e: unknown) {
           // Fail fast at boot: a broken model that's logged-and-skipped here
