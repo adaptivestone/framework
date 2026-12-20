@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { afterEach, describe, it, mock } from 'node:test';
+import mongoose from 'mongoose';
+import Transport from 'winston-transport';
 import folderConfig from './folderConfig.ts';
 import {
   appInstance,
@@ -9,6 +12,7 @@ import {
 } from './helpers/appInstance.ts';
 import AbstractCommand from './modules/AbstractCommand.ts';
 import BaseCli from './modules/BaseCli.ts';
+import { BaseModel } from './modules/BaseModel.ts';
 import Server from './server.ts';
 import {
   assertCalledTimes,
@@ -435,5 +439,101 @@ describe('Server — one report for a failed Mongo connection', () => {
     );
 
     assertCalledTimes(errors, 0);
+  });
+});
+
+describe('Server — model index initialization errors', () => {
+  afterEach(() => {
+    mock.restoreAll();
+  });
+
+  const registerIndexModel = (
+    server: Server,
+    modelName: string,
+    collectionName: string,
+    autoIndex: boolean,
+  ) => {
+    const ModelConstructor = class extends BaseModel {
+      static get modelSchema() {
+        return { indexedValue: { type: Date, expires: 60 } } as const;
+      }
+
+      static get schemaOptions() {
+        return { collection: collectionName, autoIndex } as const;
+      }
+    };
+    Object.defineProperty(ModelConstructor, 'name', { value: modelName });
+    server.cache.modelConstructors.clear();
+    server.cache.modelConstructors.set(modelName, ModelConstructor);
+  };
+
+  it('logs one model-specific error when a declared index conflicts', async () => {
+    const { server, errors } = await freshServer({});
+    errors.mock.restore();
+    const records: Record<string, unknown>[] = [];
+    class CaptureTransport extends Transport {
+      override log(info: Record<string, unknown>, next: () => void) {
+        records.push(info);
+        next();
+      }
+    }
+    const capture = new CaptureTransport({ level: 'error' });
+    server.app.logger.clear();
+    server.app.logger.add(capture);
+    const modelName = `IndexConflict${randomUUID().replaceAll('-', '')}`;
+    const collectionName = `index_conflict_${randomUUID().replaceAll('-', '')}`;
+    const unhandledRejections: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandledRejection);
+
+    try {
+      const db = mongoose.connection.db;
+      assert.ok(db);
+      await db
+        .collection(collectionName)
+        .createIndex({ indexedValue: 1 }, { expireAfterSeconds: 120 });
+      registerIndexModel(server, modelName, collectionName, true);
+      await server.initAllModels();
+      await settle(() => records.length > 0);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      assert.equal(records.length, 1);
+      assert.equal(records[0].level, 'error');
+      assert.equal(records[0].code, 85);
+      assert.match(String(records[0].message), new RegExp(modelName));
+      assert.match(String(records[0].message), /indexedValue/);
+      assert.match(String(records[0].message), /expireAfterSeconds/);
+      assert.deepStrictEqual(unhandledRejections, []);
+    } finally {
+      server.app.logger.remove(capture);
+      process.off('unhandledRejection', onUnhandledRejection);
+      mongoose.deleteModel(modelName);
+      await mongoose.connection.db?.dropCollection(collectionName);
+    }
+  });
+
+  it('does not build or report indexes when autoIndex is off', async () => {
+    const { server, errors } = await freshServer({});
+    const modelName = `IndexAutoIndexOff${randomUUID().replaceAll('-', '')}`;
+    const collectionName = `index_auto_off_${randomUUID().replaceAll('-', '')}`;
+    const db = mongoose.connection.db;
+    assert.ok(db);
+    await db
+      .collection(collectionName)
+      .createIndex({ indexedValue: 1 }, { expireAfterSeconds: 120 });
+
+    try {
+      registerIndexModel(server, modelName, collectionName, false);
+      await server.initAllModels();
+      const model = mongoose.models[modelName];
+      assert.ok(model);
+      await model.init();
+      assertCalledTimes(errors, 0);
+    } finally {
+      mongoose.deleteModel(modelName);
+      await mongoose.connection.db?.dropCollection(collectionName);
+    }
   });
 });

@@ -598,9 +598,12 @@ class Server {
       for (const [modelName, ModelConstructor] of this.cache
         .modelConstructors) {
         try {
+          let model: AppModel;
           if (ModelConstructor.prototype instanceof BaseModel) {
-            const model = (ModelConstructor as typeof BaseModel).initialize();
-            this.cache.models.set(modelName, model);
+            const initializedModel = (
+              ModelConstructor as typeof BaseModel
+            ).initialize();
+            model = initializedModel;
           } else if (isBaseModelSubclassShape(ModelConstructor)) {
             // BaseModel-shaped but not `instanceof` this copy's BaseModel →
             // duplicate framework install. Fail loudly instead of misrouting it
@@ -625,14 +628,20 @@ class Server {
                 `Model ${modelName} is old type model. Please update it to BaseModel`,
               );
             }
-            const model = new ModelConstructor(this.app) as AbstractModel;
+            const legacyModel = new ModelConstructor(this.app) as AbstractModel;
             // Legacy model shape, removed in v6: stored under the BaseModel
             // type — no structural overlap, hence the double cast.
-            this.cache.models.set(
-              modelName,
-              model.mongooseModel as unknown as AppModel,
-            );
+            model = legacyModel.mongooseModel as unknown as AppModel;
           }
+          this.cache.models.set(modelName, model);
+          // Mongoose already starts init() on registration and honors autoIndex.
+          // Observe that promise without blocking startup on index builds.
+          model.init().catch((error) => {
+            this.app.logger.error(
+              `Failed to initialize model '${modelName}'`,
+              error,
+            );
+          });
         } catch (e: unknown) {
           // Fail fast at boot: a broken model that's logged-and-skipped here
           // just becomes a confusing request-time crash when `getModel` returns

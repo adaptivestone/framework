@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Automatic index build failures are reported through the application logger.** A conflicting index or a failed unique index build now logs an error with the model name and MongoDB's diagnostic. The API continues serving, and Mongoose's `autoIndex` setting is respected.
+
 ## [5.7.5] - 2026-12-20
 
 ### Security
