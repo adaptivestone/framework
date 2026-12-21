@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it, mock } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { appInstance } from '../../helpers/appInstance.ts';
 import type { TLock } from '../../models/Lock.ts';
 import type { TMigration } from '../../models/Migration.ts';
@@ -47,7 +48,10 @@ describe('Migrate command (doc 15)', () => {
     await Lock.deleteMany({ _id: 'migrations' });
   });
 
-  const strict = { 'fail-on-lock': true };
+  const strict = parseArgs({
+    args: ['--fail-on-lock'],
+    options: Migrate.commandArguments,
+  }).values;
   const runMigrate = (args = {}) => new Migrate(appInstance, {}, args).run();
 
   // Point discovery at a specific fixture folder for one run, then restore, so
@@ -210,7 +214,7 @@ describe('Migrate command (doc 15)', () => {
     assert.ok(await Lock.exists({ _id: 'migrations' }));
   });
 
-  it('releases the lock when a migration throws in strict mode', async (t) => {
+  it('releases the lock and preserves the original migration error in strict mode', async (t) => {
     t.mock.method(FirstMigration.prototype, 'up', async () => {
       throw new Error('migration failed');
     });
@@ -218,5 +222,10 @@ describe('Migrate command (doc 15)', () => {
     await assert.rejects(runMigrate(strict), /migration failed/);
     assert.deepStrictEqual(await Migration.distinct('migrationFile'), []);
     assert.strictEqual(await Lock.exists({ _id: 'migrations' }), null);
+
+    t.mock.method(Lock, 'deleteOne', async () => {
+      throw new Error('release failed');
+    });
+    await assert.rejects(runMigrate(strict), /migration failed/);
   });
 });
