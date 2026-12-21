@@ -14,3 +14,7 @@ from PR #98. Publication and tagging follow review and merge.
 Verified on isolated MongoDB and Redis. Eight CLI scenarios passed with warnings
 muted. The full suites passed on Node 26 (1,314) and Bun (1,284), along with
 Biome, both TypeScript projects and the installed package smoke test.
+
+The final lockfile uses rate-limiter-flexible 11.9.0, Sentry 11.29.0 and
+i18next 27.2.16. A clean install left no in-range updates for installed
+packages. The runtime and peer ranges are unchanged.
