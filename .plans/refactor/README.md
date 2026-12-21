@@ -49,8 +49,9 @@ v5.2.x · 5.3.0–5.3.3 · 5.4.0 ─→ shipped
                       + CLI stop handlers from the Cli constructor
                       + a middleware rejecting without a reason stops the request
 5.7.4 (shipped) ────→ the runCluster primary exits under pm2 fork mode
-5.7.5 (prepared) ───→ credential revocation, Role validation and safer logs
+5.7.5 (shipped) ───→ credential revocation, Role validation and safer logs
                       + multipart limits, JSON decoding and token indexes
+5.7.6 (prepared) ───→ migration lock renewal, deployment option and index diagnostics
 
 Blocking: docs-sweep re-sweep ✅ done → llm-skills generator now unblocked
           P1q is active: phases 0–2 shipped in 5.7.0; Phase 3 (OpenAPI) is next, as 5.8
@@ -82,8 +83,9 @@ flowchart LR
     Patch571 --> Patch572["✅ 5.7.2 shipped: CLI signals + Mongo options"]
     Patch572 --> Patch573["✅ 5.7.3 shipped: zod params + yup bounds + CLI signals"]
     Patch573 --> Patch574["✅ 5.7.4: cluster primary exits under pm2"]
-    Patch574 --> Patch575["✅ 5.7.5 prepared: credentials, roles, logs and request bodies"]
-    Patch575 --> OpenAPI["⏸ 5.8 OpenAPI response contracts"]
+    Patch574 --> Patch575["✅ 5.7.5 shipped: credentials, roles, logs and request bodies"]
+    Patch575 --> Patch576["5.7.6 prepared · migration locks and index diagnostics"]
+    Patch576 --> OpenAPI["⏸ 5.8 OpenAPI response contracts"]
 
     BunRelease["Bun stable release with fix"] --> BunSupport["✅ Bun support — shipped 5.4.0"]
 
@@ -166,7 +168,8 @@ repository; Markdown remains the reviewed source of truth.
 | File                                                                         | Ref          | Summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | [model-init-errors](done/model-init-errors.md)                               | INS-91       | Automatic index build failures, previously swallowed by Mongoose, are logged from the model `index` event (models and their discriminators) with name and MongoDB diagnostic; no second `init()`, startup stays asynchronous, autoIndex honored.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| [release-5.7.5](done/release-5.7.5.md)                                       | Release      | Prepared 2026-12-15. Credential revocation, shorter recovery links, token indexes, Role validation, log masking, multipart limits and UTF-8 decoding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| [release-5.7.6](done/release-5.7.6.md)                                       | Release      | Prepared 2026-12-21. Strict deployment flag, renewable migration locks and index error reporting.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| [release-5.7.5](done/release-5.7.5.md)                                       | Release      | Published 2026-12-20. Credential revocation, shorter recovery links, token indexes, Role validation, log masking, multipart limits and UTF-8 decoding.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | [release-5.7.4](done/release-5.7.4.md)                                       | Release      | Released 2026-12-06: version 5.7.4 (the `runCluster` primary closes its own IPC channel once its workers stop, so under pm2 fork mode it exits with its own code instead of being killed at the timeout). All gates pass.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | [release-5.7.3](done/release-5.7.3.md)                                       | Release      | Published to npm and GitHub 2026-12-06: version 5.7.3 (zod issues get yup-compatible i18n `params`; the yup OpenAPI export keeps bounds, `format` and `pattern`; the CLI installs its SIGTERM/SIGINT handlers in the `Cli` constructor; a middleware rejecting without a reason stops the request). All gates pass.                                                                                                                                                                                                                                                                                                                                                                        |
 | [release-5.7.2](done/release-5.7.2.md)                                       | Release      | Published to npm and GitHub 2026-11-29: version 5.7.2 (the CLI stops on SIGTERM/SIGINT with per-command `stopGracePeriodMs`; a CLI startup failure is logged once; `config/mongo` `options` + `cliOptions`; yup keys named like `Object.prototype` members no longer answer 500), rate-limiter-flexible 11.6.2. All gates and CI pass.                                                                                                                                                                                                                                                                                                                                                     |
@@ -307,12 +310,17 @@ long-TTL memory cache, streamed 413, pagination overflow, CORS `Vary`,
 requires oxc-parser ^0.152.0. Email case-folding stays queued
 ([email-normalization](queued/email-normalization.md)).
 
-## 5.7.5 — prepared 2026-12-15
+## 5.7.6 — prepared 2026-12-21
+
+See [release preparation](done/release-5.7.6.md) for the migration CLI flag,
+renewable locks and automatic index error reporting from PR #98.
+
+## 5.7.5 — released 2026-12-20
 
 See [release preparation](done/release-5.7.5.md) and the upgrade notes in
 `README.md` for credential changes, token indexes, role configuration,
 logging and request size limits. The [dependency refresh](done/dependencies-5.7.5.md)
-was updated on 2026-12-20. Publishing and tagging are pending.
+was published with tag `5.7.5` on 2026-12-20.
 
 ## 5.7.4 — released 2026-12-06
 

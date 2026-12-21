@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it, mock } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { appInstance } from '../../helpers/appInstance.ts';
 import type { TLock } from '../../models/Lock.ts';
 import type { TMigration } from '../../models/Migration.ts';
 import { assertCalledTimes } from '../../tests/assertions.ts';
 import { migrationRunLog } from '../../tests/fixtures/migrationRecorder.ts';
+import FirstMigration from '../../tests/fixtures/migrations/100_a.ts';
 import { mockImplementation } from '../../tests/mocks.ts';
 import Migrate from './Migrate.ts';
 
@@ -45,7 +47,8 @@ describe('Migrate command (doc 15)', () => {
     await Lock.deleteMany({ _id: 'migrations' });
   });
 
-  const runMigrate = () => new Migrate(appInstance, {}, {}).run();
+  const strict = { 'fail-on-lock': true };
+  const runMigrate = (args = {}) => new Migrate(appInstance, {}, args).run();
 
   // Point discovery at a specific fixture folder for one run, then restore, so
   // the ordering/validation fixtures don't leak into the other tests.
@@ -75,7 +78,7 @@ describe('Migrate command (doc 15)', () => {
     await Migration.create({ migrationFile: '100_a.ts' });
     await Migration.create({ migrationFile: '200_b.ts' });
 
-    await runMigrate();
+    assert.strictEqual(await runMigrate(strict), true);
 
     assert.deepStrictEqual(migrationRunLog, []);
   });
@@ -93,7 +96,7 @@ describe('Migrate command (doc 15)', () => {
   });
 
   it('runs all pending migrations in filename-timestamp order', async () => {
-    await runMigrate();
+    assert.strictEqual(await runMigrate(strict), true);
 
     assert.deepStrictEqual(migrationRunLog, ['100_a.ts', '200_b.ts']);
   });
@@ -139,16 +142,81 @@ describe('Migrate command (doc 15)', () => {
     assert.ok(errorMessage.includes('AddIndex.ts'));
   });
 
-  it('skips (returns true) when another run holds the migrations lock', async () => {
-    // Lock contention is not a failure: the other instance is doing the work,
-    // so the losing replica must exit successfully rather than fail its deploy.
-    await Lock.acquireLock('migrations', 600);
-
-    const result = await runMigrate();
-
-    assert.strictEqual(result, true);
+  it('fails on contention only when requested, even with warnings muted', async (t) => {
+    assert.ok(await Lock.acquireLock('migrations', 600));
+    const command = new Migrate(appInstance, {}, {});
+    t.mock.method(command.logger, 'warn', () => {});
+    assert.strictEqual(await command.run(), true);
+    command.args = strict;
+    assert.strictEqual(await command.run(), false);
     assert.deepStrictEqual(migrationRunLog, []);
+    assert.ok(await Lock.releaseLock('migrations'));
+  });
 
-    await Lock.releaseLock('migrations');
+  it('keeps renewing during up() and stops when the run ends', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const renew = mock.fn(async () => true);
+    t.mock.method(Lock, 'acquireLease', async () => ({
+      renew,
+      release: async () => true,
+    }));
+    t.mock.method(FirstMigration.prototype, 'up', async () => {
+      renew.mock.resetCalls();
+      t.mock.timers.tick(599_000);
+      await setImmediate();
+      assert.ok(renew.mock.callCount() > 0);
+    });
+
+    assert.strictEqual(await runMigrate(), true);
+    renew.mock.resetCalls();
+    t.mock.timers.tick(600_000);
+    await setImmediate();
+    assertCalledTimes(renew, 0);
+  });
+
+  it('treats a failed heartbeat as lost ownership even if Mongo recovers', async (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const lease = await Lock.acquireLease('migrations', 600);
+    assert.ok(lease);
+    t.mock.method(Lock, 'acquireLease', async () => lease);
+    t.mock.method(FirstMigration.prototype, 'up', async () => {
+      t.mock.method(
+        lease,
+        'renew',
+        async () => {
+          throw new Error('connection lost');
+        },
+        { times: 1 },
+      );
+      t.mock.timers.tick(200_000);
+      await setImmediate();
+    });
+
+    assert.strictEqual(await runMigrate(), false);
+    assert.deepStrictEqual(await Migration.distinct('migrationFile'), []);
+    assert.strictEqual(await Lock.exists({ _id: 'migrations' }), null);
+  });
+
+  it('stops before journaling or running another file after takeover', async (t) => {
+    t.mock.method(FirstMigration.prototype, 'up', async () => {
+      migrationRunLog.push('100_a.ts');
+      await Lock.updateOne({ _id: 'migrations' }, { expiredAt: new Date(0) });
+      assert.ok(await Lock.acquireLease('migrations', 600));
+    });
+
+    assert.strictEqual(await runMigrate(), false);
+    assert.deepStrictEqual(migrationRunLog, ['100_a.ts']);
+    assert.deepStrictEqual(await Migration.distinct('migrationFile'), []);
+    assert.ok(await Lock.exists({ _id: 'migrations' }));
+  });
+
+  it('releases the lock when a migration throws in strict mode', async (t) => {
+    t.mock.method(FirstMigration.prototype, 'up', async () => {
+      throw new Error('migration failed');
+    });
+
+    await assert.rejects(runMigrate(strict), /migration failed/);
+    assert.deepStrictEqual(await Migration.distinct('migrationFile'), []);
+    assert.strictEqual(await Lock.exists({ _id: 'migrations' }), null);
   });
 });

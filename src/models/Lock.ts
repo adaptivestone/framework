@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { MongoError } from 'mongodb';
 import type { Schema } from 'mongoose';
 import type {
@@ -20,6 +21,7 @@ class Lock extends BaseModel {
       expiredAt: {
         type: Date,
       },
+      owner: { type: String },
     } as const;
   }
 
@@ -29,59 +31,82 @@ class Lock extends BaseModel {
       ExtractProperty<typeof Lock, 'schemaOptions'>
     >;
 
+    const acquire = async (
+      model: LockModelLite,
+      name: string,
+      ttlSeconds: number,
+      owner?: string,
+    ) => {
+      try {
+        // A live record misses the filter, so the upsert hits its unique _id.
+        // Missing/null expiry is reclaimable, like an expired record.
+        await model.findOneAndUpdate(
+          {
+            _id: name,
+            $or: [{ expiredAt: { $lte: new Date() } }, { expiredAt: null }],
+          },
+          {
+            expiredAt: new Date(Date.now() + ttlSeconds * 1000),
+            owner: owner ?? null,
+          },
+          { upsert: true },
+        );
+        return true;
+      } catch (error: unknown) {
+        if ((error as MongoError).code !== 11000) {
+          throw error;
+        }
+        return false;
+      }
+    };
+
     return {
-      /**
-       * Acquire an advisory lock by name. Locks have NO ownership token: any
-       * caller may release any lock, so only release from the flow that
-       * acquired it. Steal-if-expired is atomic — an expired lock is reclaimed
-       * immediately rather than waiting on Mongo's TTL reaper (which lags up to
-       * ~60s). The TTL index stays as garbage collection.
-       * @param {string} name
-       * @param {number} [ttlSeconds=30]
-       */
-      acquireLock: async function (
+      /** Acquire an anonymous lock by name. Use acquireLease for ownership checks. */
+      acquireLock: function (
         this: LockModelLite,
         name: string,
         ttlSeconds = 30,
       ) {
-        try {
-          // Absent → upsert inserts (acquired). Present & expired (or with a
-          // missing/null `expiredAt`, which `$lt` alone would never match and the
-          // TTL reaper ignores) → filter matches, update steals it (acquired).
-          // Present & live → filter misses, upsert tries to insert the same _id →
-          // E11000 → not acquired. The documented upsert-race-safe pattern.
-          await this.findOneAndUpdate(
-            {
-              _id: name,
-              $or: [{ expiredAt: { $lt: new Date() } }, { expiredAt: null }],
-            },
-            { expiredAt: new Date(Date.now() + ttlSeconds * 1000) },
-            { upsert: true },
-          );
-        } catch (error: unknown) {
-          if ((error as MongoError).code !== 11000) {
-            // a real DB error, not a duplicate key — surface it
-            throw error;
-          }
-          // E11000: a live (unexpired) lock already exists
-          return false;
-        }
-        return true;
+        return acquire(this, name, ttlSeconds);
+      },
+
+      /** Only anonymous locks can be released by name. */
+      releaseLock: async function (this: LockModelLite, name: string) {
+        const res = await this.deleteOne({ _id: name, owner: null });
+        return res.acknowledged && res.deletedCount === 1;
       },
 
       /**
-       * Release an advisory lock by name. Unconditional: this does NOT verify
-       * the caller still holds the lock (no ownership token), so a lock that
-       * expired and was re-acquired by another worker can be released by the
-       * original holder. Release only from the flow that acquired it.
-       * @param {string} name
+       * Acquire a renewable lease, or return false while the name is busy.
+       * Only this acquisition can renew or release its unexpired lease.
        */
-      releaseLock: async function (this: LockModelLite, name: string) {
-        const res = await this.deleteOne({ _id: name });
-        if (res.acknowledged && res.deletedCount) {
-          return true;
+      acquireLease: async function (
+        this: LockModelLite,
+        name: string,
+        ttlSeconds = 30,
+      ) {
+        const owner = randomUUID();
+        if (!(await acquire(this, name, ttlSeconds, owner))) {
+          return false as const;
         }
-        return false;
+        // Check expiry at the database, including writes delayed in transit.
+        const live = {
+          _id: name,
+          owner,
+          $expr: { $gt: ['$expiredAt', '$$NOW'] },
+        };
+        return {
+          renew: async () => {
+            const expiredAt = new Date(Date.now() + ttlSeconds * 1000);
+            const res = await this.updateOne(live, { $set: { expiredAt } });
+            // A delayed acknowledgement may arrive after the new deadline.
+            return res.matchedCount === 1 && Date.now() < expiredAt.getTime();
+          },
+          release: async () => {
+            const res = await this.deleteOne(live);
+            return res.deletedCount === 1;
+          },
+        };
       },
 
       /**

@@ -1,6 +1,6 @@
 {
   "name": "@adaptivestone/framework",
-  "version": "5.7.5",
+  "version": "5.7.6",
   "description": "Adaptive stone node js framework",
   "type": "module",
   "engines": {
