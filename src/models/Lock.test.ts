@@ -62,6 +62,54 @@ describe('Lock Model', () => {
     });
   });
 
+  describe('acquireLease()', () => {
+    it('protects, renews and releases the live acquisition', async () => {
+      const name = 'owned-lease';
+      const lease = await Lock.acquireLease(name, testTtl * 2);
+      assert.ok(lease);
+      assert.strictEqual(await Lock.acquireLease(name), false);
+      assert.strictEqual(await Lock.acquireLock(name), false);
+      assert.strictEqual(await Lock.releaseLock(name), false);
+
+      const expiry = new Date(Date.now() + testTtl * 1000);
+      await Lock.updateOne({ _id: name }, { expiredAt: expiry });
+      assert.strictEqual(await lease.renew(), true);
+      const renewed = await Lock.findById(name);
+      assert.ok(renewed?.expiredAt && renewed.expiredAt > expiry);
+
+      assert.strictEqual(await lease.release(), true);
+      assert.strictEqual(await lease.renew(), false);
+      assert.strictEqual(await lease.release(), false);
+    });
+
+    it('prevents expired or replaced owners from renewing or releasing a successor', async () => {
+      const name = 'replaced-lease';
+      const first = await Lock.acquireLease(name);
+      assert.ok(first);
+      const owner = (await Lock.findById(name))?.owner;
+      assert.ok(owner);
+      const expire = () =>
+        Lock.updateOne({ _id: name }, { expiredAt: new Date(0) });
+
+      await expire();
+      assert.strictEqual(await first.renew(), false);
+      assert.strictEqual(await first.release(), false);
+      const second = await Lock.acquireLease(name);
+      assert.ok(second);
+      assert.notStrictEqual((await Lock.findById(name))?.owner, owner);
+      assert.strictEqual(await first.renew(), false);
+      assert.strictEqual(await first.release(), false);
+      assert.strictEqual(await Lock.releaseLock(name), false);
+
+      await expire();
+      assert.strictEqual(await Lock.acquireLock(name), true);
+      assert.strictEqual((await Lock.findById(name))?.owner, null);
+      assert.strictEqual(await second.renew(), false);
+      assert.strictEqual(await second.release(), false);
+      assert.strictEqual(await Lock.releaseLock(name), true);
+    });
+  });
+
   describe('getLockData()', () => {
     it('should return ttl:0 for non-existent lock', async () => {
       const data = await Lock.getLockData('non-existent');

@@ -71,6 +71,24 @@ To add the framework to an existing project instead:
 npm install @adaptivestone/framework
 ```
 
+## Upgrade notes (5.7.6)
+
+For deployments that must finish migrations before starting the new release, run
+
+```sh
+node src/cli.ts migration/migrate --fail-on-lock
+```
+
+With this flag, a busy lock exits 1 even when warnings are muted. Without it,
+a second replica still skips the run and exits 0. Both modes exit 0 after a
+successful run or when nothing is pending. A failed migration or lost lock exits 1.
+
+Let older migration runners finish before upgrading. The runner renews its
+ten-minute lock during long migrations. If it loses ownership during `up()`,
+that call can still change data. The runner stops before recording the result
+or starting another migration once it detects the loss. Keep `up()` idempotent
+so a retry can safely repeat unfinished work.
+
 ## Upgrade notes (5.7.5)
 
 - Saving an existing `User` with a new email address clears verification,

@@ -6,8 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [5.7.6] - 2026-12-22
+
+### Added
+
+- `migration/migrate --fail-on-lock` exits 1 when another run holds the lock. The default remains a successful skip for replicas.
+- `Lock.acquireLease(name, ttlSeconds)` returns a handle with `renew()` and `release()`, or `false` when busy. Existing `acquireLock` and `releaseLock` keep their boolean results for anonymous locks.
+
 ### Fixed
 
+- Long migrations renew their lock. A runner that loses ownership fails before starting another migration and cannot release its successor's lock.
 - **Automatic index build failures are no longer silent.** Mongoose swallowed a failed index build (a conflicting index, or a unique index that meets duplicates). The framework now logs it at error level from the model's `index` event, once per failed build, with the model name and MongoDB's diagnostic; discriminators are reported under their own names. Startup does not wait for index builds and a failure stays non-fatal. With `autoIndex` off nothing is built, so nothing is reported.
 
 ## [5.7.5] - 2026-12-20
